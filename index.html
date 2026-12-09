@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ComptaFS – Comptabilité des formations sanitaires</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b6e4f">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="icon" type="image/png" href="favicon.png">
+<style>
+:root{--g:#0b6e4f;--g2:#e7f4ee;--b:#d5dbd8;--t:#17211c;--bg:#f6f8f7;--c:#fff;--r:#b3261e}
+@media(prefers-color-scheme:dark){:root{--g:#37b88d;--g2:#173528;--b:#34403a;--t:#e8efeb;--bg:#101614;--c:#18211d;--r:#ff8a80}}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;color:var(--t);background:var(--bg);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{background:var(--g);color:#fff;padding:10px 14px;display:flex;align-items:center;gap:10px}header b{flex:1}header button{background:#ffffff33;color:#fff;border:0;padding:6px 10px;border-radius:8px}
+nav{display:flex;overflow-x:auto;background:var(--c);border-bottom:1px solid var(--b)}nav button{flex:none;border:0;background:none;color:var(--t);padding:12px 14px;border-bottom:3px solid transparent}nav button.on{border-color:var(--g);color:var(--g);font-weight:600}
+main{padding:12px;max-width:900px;margin:auto}.card{background:var(--c);border:1px solid var(--b);border-radius:12px;padding:12px;margin-bottom:12px}
+input,select,textarea,button.p{width:100%;padding:10px;border:1px solid var(--b);border-radius:8px;margin:4px 0;font:inherit;background:var(--bg);color:var(--t)}
+button.p{background:var(--g);color:#fff;border:0;font-weight:600}button.s{background:var(--g2);color:var(--g);border:0;padding:8px 12px;border-radius:8px}
+table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid var(--b);text-align:left}td.n,th.n{text-align:right}tr.tot td{font-weight:700;background:var(--g2)}
+.wrap{overflow-x:auto}.err{color:var(--r)}.ok{color:var(--g)}.row{display:flex;gap:8px}.row>*{flex:1}.bar{height:10px;border-radius:5px;margin:2px 0}
+h3{margin:4px 0 8px}small{opacity:.7}@media print{header,nav,.np{display:none}}
+</style>
+</head>
+<body>
+<header>
+<img src="logo.png" alt="ComptaFS" style="height:38px;width:38px;object-fit:contain;background:#fff;border-radius:8px;padding:2px">
+<b>ComptaFS</b><button id="out" hidden onclick="logout()">Quitter</button></header>
+<div id="inst" hidden style="background:var(--g2);padding:10px 14px;display:none;align-items:center;gap:10px"><span style="flex:1">Installer ComptaFS sur cet appareil</span><button class="s" onclick="installApp()">Installer</button><button class="s" onclick="this.parentNode.style.display='none'">✕</button></div>
+<nav id="nav"></nav><main id="app"></main>
+<script>
+const API="https://script.google.com/macros/s/AKfycbxlhYZx1xlGSqrwUoLI_unQOhmmoIkNY9vnIUg5lXD6Bzp4SP3e2TtQznYmvD2NGKA-/exec";
+const REC={1:'Médicaments et consommables',2:'Carnets et cartes',3:'Consultations soins curatifs',4:'Accouchements',5:'SMI (CPN, CPoN, PF)',6:'Hospitalisations / Mise en observation',7:'Chirurgie',8:'Laboratoire',9:'Radiologie',10:'Autres prestations',11:'Intérêts reçus',12:'Autres recettes, apports financiers'};
+const DEP={14:'Médicaments et matériel à céder',15:'Petit matériel et consommables',16:'Énergie, eau et combustibles',17:'Fournitures de bureau, produits d’entretien, pièces',18:'Transport et déplacement',19:'Autres services et entretien',20:'Contribution au fonctionnement EEZS',21:'Fonctionnement des COGECS',22:'Autres dépenses',23:'Personnel',24:'Primes et gratifications pour personnel',25:'Frais de tenue de compte',27:'Construction',28:'Équipement'};
+const ROLES={commis:'Commis',chef_poste:'Chef de poste',gest_commune:'Gestionnaire comptable commune',medchef:'Médecin-chef commune',gest_zs:'Gestionnaire comptable zone sanitaire',admin:'Administrateur'};
+let S=JSON.parse(localStorage.getItem('cfs')||'null'),pat=null,cart=[],cat=[],FSL=[];
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),fm=n=>new Intl.NumberFormat('fr-FR').format(Math.round(n||0));
+const mois0=()=>new Date().toISOString().slice(0,7);
+async function call(action,d={}){const r=await fetch(API,{method:'POST',body:JSON.stringify({action,token:S&&S.token,...d})});const j=await r.json();if(!j.ok){if(/Session/.test(j.error))logout();throw j.error}return j.data}
+const msg=(t,ok)=>{const e=$('msg');if(e){e.className=ok?'ok':'err';e.textContent=t}};
+function logout(){S=null;localStorage.removeItem('cfs');init()}
+const TABS={commis:['caisse'],chef_poste:['caisse','tresor','rapport','dash','users'],gest_commune:['rapport','dash','cat','users'],medchef:['rapport','dash','users'],gest_zs:['rapport','dash','fs','users'],admin:['rapport','dash','cat','fs','users']};
+const LBL={caisse:'Caisse',tresor:'Dépenses / Versements',rapport:'Rapport A12a',dash:'Tableau de bord',cat:'Catalogue',fs:'Établissements',users:'Utilisateurs'};
+async function init(){
+ $('out').hidden=!S;
+ if(!S){$('nav').innerHTML='';return auth()}
+ const t=TABS[S.role];$('nav').innerHTML=t.map(x=>`<button id="t_${x}" onclick="go('${x}')">${LBL[x]}</button>`).join('');
+ try{FSL=await call('myFs')}catch(e){}go(t[0]);
+}
+function go(t){document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.id==='t_'+t));V[t]()}
+/* ---------- Authentification ---------- */
+async function auth(){
+ let fs=[];try{fs=await call('fsPublic')}catch(e){}
+ const com=[...new Set(fs.map(f=>f.commune))];
+ $('app').innerHTML=`<div class="card"><h3>Connexion</h3><input id="le" type="email" placeholder="Email"><input id="lp" type="password" placeholder="Mot de passe"><button class="p" onclick="login()">Se connecter</button></div>
+ <div class="card"><h3>Créer un compte</h3><input id="rn" placeholder="Nom complet"><input id="re" type="email" placeholder="Email"><input id="rp" type="password" placeholder="Mot de passe (6 car. min)">
+ <select id="rr">${Object.entries(ROLES).filter(([k])=>k!='admin').map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select>
+ <select id="rc"><option value="">Commune</option>${com.map(c=>`<option>${esc(c)}</option>`).join('')}</select>
+ <select id="rf"><option value="">Formation sanitaire</option></select><button class="p" onclick="reg()">Créer le compte</button><small>Le compte sera actif après validation par votre autorité directe.</small></div><p id="msg"></p>`;
+ $('rc').onchange=()=>$('rf').innerHTML='<option value="">Formation sanitaire</option>'+fs.filter(f=>f.commune==$('rc').value).map(f=>`<option value="${f.id}">${esc(f.nom)}</option>`).join('');
+}
+async function login(){try{S=await call('login',{email:$('le').value,pw:$('lp').value});localStorage.setItem('cfs',JSON.stringify(S));init()}catch(e){msg(e)}}
+async function reg(){try{msg(await call('register',{nom:$('rn').value,email:$('re').value,pw:$('rp').value,role:$('rr').value,commune:$('rc').value,fs:$('rf').value}),1)}catch(e){msg(e)}}
+const csv=t=>t.split(/\r?\n/).filter(l=>l.trim()).map(l=>l.split(l.includes('\t')?'\t':l.includes(';')?';':','));
+const strip=r=>/commune|code/i.test(String(r[0][0]))?r.slice(1):r;
+const V={
+/* ---------- Caisse ---------- */
+async caisse(){
+ try{cat=await call('catList')}catch(e){cat=[]}
+ $('app').innerHTML=`<div class="card"><h3>1. Patient</h3><div id="pp">${pat?`<b>${esc(pat.code)}</b> – ${esc(pat.nom)}`:'<small>Aucun patient sélectionné</small>'}</div>
+ <div class="row"><input id="pn" placeholder="Nom du patient"><input id="pt" placeholder="Téléphone"></div><button class="p" onclick="newPat()">Nouveau patient (code automatique)</button>
+ <input id="pq" placeholder="Rechercher par code ou nom" oninput="findPat()"><div id="pr"></div></div>
+ <div class="card"><h3>2. Prestations</h3><input id="cf" placeholder="Filtrer le catalogue…" oninput="catList()"><select id="cs" size="6"></select><button class="s" onclick="addLine()">Ajouter au lot</button><div id="cart"></div></div><p id="msg"></p>`;
+ catList();drawCart();
+},
+/* ---------- Dépenses / versements / soldes ---------- */
+tresor(){
+ $('app').innerHTML=`<div class="card"><h3>Dépense</h3><select id="dc">${Object.entries(DEP).map(([k,v])=>`<option value="${k}">(${k}) ${v}</option>`).join('')}</select><input id="dl" placeholder="Libellé"><input id="dm" type="number" placeholder="Montant (FCFA)"><button class="p" onclick="post('depense',{cadran:dc.value,libelle:dl.value,montant:dm.value},'Valider cette dépense ? Elle ne sera plus modifiable.')">Enregistrer la dépense</button></div>
+ <div class="card"><h3>Versement en banque</h3><select id="vc"><option value="fonct">Compte Fonctionnement</option><option value="med">Compte Médicaments</option><option value="amort">Compte Amortissement</option></select><input id="vm" type="number" placeholder="Montant (FCFA)"><button class="p" onclick="post('versement',{compte:vc.value,montant:vm.value},'Valider ce versement ? Il ne sera plus modifiable.')">Enregistrer le versement</button></div>
+ <div class="card"><h3>Soldes initiaux (une seule fois)</h3><input id="sm" type="month" value="${mois0()}"><div class="row"><input id="s1" type="number" placeholder="Banque Médicaments"><input id="s2" type="number" placeholder="Banque Fonctionnement"></div><div class="row"><input id="s3" type="number" placeholder="Banque Amortissement"><input id="s4" type="number" placeholder="Caisse"></div><button class="p" onclick="post('soldeInit',{mois:sm.value,med:s1.value,fonct:s2.value,amort:s3.value,caisse:s4.value},'Les soldes initiaux ne seront plus modifiables. Confirmer ?')">Enregistrer</button></div><p id="msg"></p>`;
+},
+/* ---------- Rapport A12a ---------- */
+rapport(){
+ $('app').innerHTML=`<div class="card np"><select id="rf2">${FSL.length>1?'<option value="all">Toutes mes formations (cumul)</option>':''}${FSL.map(f=>`<option value="${f.id}">${esc(f.nom)} – ${esc(f.commune)}</option>`).join('')}</select><input id="rm" type="month" value="${mois0()}"><button class="p" onclick="rapport()">Générer le rapport</button><p id="msg"></p></div><div id="rep"></div>`;rapport();
+},
+async dash(){
+ $('app').innerHTML=`<div class="card np"><input id="dmo" type="month" value="${mois0()}" onchange="V.dash2()"></div><div id="dd"></div>`;V.dash2();
+},
+async dash2(){
+ try{const r=await call('dashboard',{mois:$('dmo').value}),mx=Math.max(1,...r.trend.map(t=>Math.max(t.rec,t.dep)));
+ $('dd').innerHTML=`<div class="card"><h3>Tendance (6 mois)</h3>${r.trend.map(t=>`<div>${t.mois}<div class="bar" style="width:${t.rec/mx*100}%;background:var(--g)"></div><div class="bar" style="width:${t.dep/mx*100}%;background:#e0a800"></div><small>Recettes ${fm(t.rec)} · Dépenses ${fm(t.dep)}</small></div>`).join('')}</div>
+ <div class="card wrap"><h3>Par formation sanitaire</h3><table><tr><th>FS</th><th class="n">Recettes</th><th class="n">Dépenses</th><th class="n">Versé</th><th class="n">Caisse</th></tr>${r.rows.map(x=>`<tr><td>${esc(x.fs)}<br><small>${esc(x.commune)}</small></td><td class="n">${fm(x.rec)}</td><td class="n">${fm(x.dep)}</td><td class="n">${fm(x.vers)}</td><td class="n">${fm(x.caisse)}</td></tr>`).join('')}</table></div>`}catch(e){$('dd').innerHTML=`<p class="err">${esc(e)}</p>`}
+},
+cat(){
+ $('app').innerHTML=`<div class="card"><h3>Importer le catalogue des prix</h3><small>Colonnes : code ; libellé ; prix ; cadran (1 à 12 du A12a). Remplace le catalogue de la commune.</small>${S.role=='admin'?'<input id="cc" placeholder="Commune">':''}<input type="file" id="cfile" accept=".csv,.txt" onchange="fromFile(this,'ct')"><textarea id="ct" rows="8" placeholder="PARA500;Paracétamol 500mg;100;1&#10;CONS;Consultation;500;3"></textarea><button class="p" onclick="imp('catImport',{commune:window.cc&&cc.value})">Importer</button></div><p id="msg"></p>`;
+},
+fs(){
+ $('app').innerHTML=`<div class="card"><h3>Importer les formations sanitaires</h3><small>Colonnes : commune ; arrondissement ; formation sanitaire (copier-coller depuis Excel possible)</small><input type="file" accept=".csv,.txt" onchange="fromFile(this,'ct')"><textarea id="ct" rows="8"></textarea><button class="p" onclick="imp('fsImport',{})">Importer</button></div><p id="msg"></p>`;
+},
+async users(){
+ $('app').innerHTML='<div class="card wrap" id="ul">…</div><p id="msg"></p>';
+ try{const u=await call('users');$('ul').innerHTML=`<h3>Comptes à valider / validés</h3>`+(u.length?`<table>${u.map(x=>`<tr><td>${esc(x.nom)}<br><small>${esc(x.email)} · ${ROLES[x.role]} · ${esc(x.commune)}</small></td><td>${x.statut}</td><td>${x.statut=='actif'?'':`<button class="s" onclick="val('${x.id}','actif')">Valider</button> <button class="s" onclick="val('${x.id}','refuse')">Refuser</button>`}</td></tr>`).join('')}</table>`:'<small>Aucun compte.</small>')}catch(e){msg(e)}
+}};
+/* ---------- Actions ---------- */
+async function newPat(){try{pat=await call('patientNew',{nom:pn.value,tel:pt.value});V.caisse()}catch(e){msg(e)}}
+async function findPat(){const r=await call('patientFind',{q:pq.value});$('pr').innerHTML=r.map(p=>`<button class="s" onclick='pat={code:"${esc(p.code)}",nom:"${esc(p.nom)}"};V.caisse()'>${esc(p.code)} ${esc(p.nom)}</button> `).join('')}
+function catList(){const f=($('cf').value||'').toLowerCase();$('cs').innerHTML=cat.filter(c=>(c.libelle+c.code).toLowerCase().includes(f)).map(c=>`<option value="${c.id}">${esc(c.libelle)} – ${fm(c.prix)} F [${c.cadran}]</option>`).join('')}
+function addLine(){const c=cat.find(x=>x.id==$('cs').value);if(c){const l=cart.find(x=>x.id==c.id);l?l.qte++:cart.push({id:c.id,qte:1});drawCart()}}
+function drawCart(){const e=$('cart');if(!e)return;let t=0;e.innerHTML=cart.length?`<table>${cart.map((l,i)=>{const c=cat.find(x=>x.id==l.id);t+=c.prix*l.qte;return`<tr><td>${esc(c.libelle)}<br><small>${fm(c.prix)} F</small></td><td><input type="number" min="1" value="${l.qte}" onchange="cart[${i}].qte=+this.value;drawCart()"></td><td class="n">${fm(c.prix*l.qte)}</td><td><button class="s" onclick="cart.splice(${i},1);drawCart()">✕</button></td></tr>`}).join('')}<tr class="tot"><td colspan="2">Total</td><td class="n" colspan="2">${fm(t)} F</td></tr></table><button class="p" onclick="valider()">Valider le lot (définitif)</button>`:''}
+async function valider(){if(!pat)return msg('Sélectionnez ou créez un patient');if(!confirm('Valider ce lot ? Il ne pourra plus être modifié.'))return;try{const r=await call('ops',{patient:pat.code,lines:cart});cart=[];drawCart();msg('Lot validé : '+fm(r.total)+' F',1)}catch(e){msg(e)}}
+async function post(a,d,c){if(!confirm(c))return;try{await call(a,d);msg('Enregistré',1)}catch(e){msg(e)}}
+async function rapport(){
+ try{const r=await call('report',{fs:$('rf2').value,mois:$('rm').value}),n=fm,row=(l,k,o)=>`<tr><td>(${k}) ${l}</td><td class="n">${n(o[k])}</td></tr>`;
+ const bk=(o,c)=>`<tr><td>Banque – Médicaments</td><td class="n">${n(o.med)}</td></tr><tr><td>Banque – Fonctionnement</td><td class="n">${n(o.fonct)}</td></tr><tr><td>Banque – Amortissement</td><td class="n">${n(o.amort)}</td></tr><tr class="tot"><td>Total banque</td><td class="n">${n(o.med+o.fonct+o.amort)}</td></tr><tr><td>Caisse</td><td class="n">${n(o.caisse)}</td></tr>`;
+ const nm=$('rf2').selectedOptions[0].textContent;
+ $('rep').innerHTML=`<div class="card wrap"><h3>Rapport Financier Mensuel A12a</h3><small>${esc(nm)} · ${$('rm').value}</small>
+ <h3>1. Soldes en début de mois</h3><table>${bk(r.debut)}</table>
+ <h3>2. Recettes et apports</h3><table>${Object.entries(REC).map(([k,l])=>row(l,k,r.rec)).join('')}<tr class="tot"><td>(13) Total des recettes</td><td class="n">${n(r.T13)}</td></tr></table>
+ <h3>3. Dépenses</h3><table>${Object.entries(DEP).map(([k,l])=>row(l,k,r.dep)+(k==25?`<tr class="tot"><td>(26) Sous-total fonctionnement</td><td class="n">${n(r.T26)}</td></tr>`:'')).join('')}<tr class="tot"><td>(29) Sous-total investissement</td><td class="n">${n(r.T29)}</td></tr><tr class="tot"><td>(30) Total des dépenses</td><td class="n">${n(r.T30)}</td></tr></table>
+ <small>Versements en banque du mois : ${n(r.TV)} F</small>
+ <h3>4. Soldes en fin de mois</h3><table>${bk(r.fin)}</table><button class="s np" onclick="print()">Imprimer / PDF</button></div>`}catch(e){msg(e)}}
+function fromFile(i,t){i.files[0].text().then(x=>$(t).value=x)}
+async function imp(a,d){try{d.rows=strip(csv($('ct').value));msg(await call(a,d),1)}catch(e){msg(e)}}
+async function val(id,statut){try{await call('validate',{id,statut});V.users()}catch(e){msg(e)}}
+let dip=null;
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();dip=e;$('inst').style.display='flex'});
+async function installApp(){if(!dip)return;dip.prompt();await dip.userChoice;dip=null;$('inst').style.display='none'}
+window.addEventListener('appinstalled',()=>$('inst').style.display='none');
+if(/iphone|ipad/i.test(navigator.userAgent)&&!navigator.standalone){$('inst').style.display='flex';$('inst').firstElementChild.textContent='Pour installer : touchez Partager puis « Sur l’écran d’accueil »'}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+init();
+</script>
+</body>
+</html>

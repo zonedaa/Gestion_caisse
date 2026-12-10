@@ -18,4 +18,7 @@ function dessinerA12a(cv, fond, r, e) {
   ecrire(n(r.T13), 420, Y[12], 92, true, true);
   for (let i = 14; i <= 30; i++) { const t = {26: r.T26, 29: r.T29, 30: r.T30}[i]; ecrire(n(t ?? r.dep[i]), 838, Y[i - 14], 105, true, t !== undefined); }
   ecrire(e.date, 75, 1176, 120, false);
+  // remonte le canevas et agrandit le cadre en bas pour la signature et le cachet
+  c.drawImage(cv, 0, -75 * k); c.fillStyle = '#fff'; c.fillRect(0, 1119 * k, cv.width, cv.height);
+  c.fillStyle = '#000'; [29, 889.3].forEach(x => c.fillRect((x - 0.7) * k, 1113 * k, 1.4 * k, 167 * k)); c.fillRect(28.3 * k, 1279 * k, 861.7 * k, 1.4 * k);
 }

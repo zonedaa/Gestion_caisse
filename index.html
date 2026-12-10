@@ -41,6 +41,8 @@ nav button.on{border-left-color:var(--g);background:var(--g2)}nav:empty{display:
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="facture.js"></script>
 <script src="a12a.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script src="excel.js"></script>
 <script>
 const API="https://script.google.com/macros/s/AKfycbxlhYZx1xlGSqrwUoLI_unQOhmmoIkNY9vnIUg5lXD6Bzp4SP3e2TtQznYmvD2NGKA-/exec";
 const REC={1:'Médicaments et consommables',2:'Carnets et cartes',3:'Consultations soins curatifs',4:'Accouchements',5:'SMI (CPN, CPoN, PF)',6:'Hospitalisations / Mise en observation',7:'Chirurgie',8:'Laboratoire',9:'Radiologie',10:'Autres prestations',11:'Intérêts reçus',12:'Autres recettes, apports financiers'};
@@ -68,7 +70,7 @@ const LBL={patients:'Patients',caisse:'Caisse',tresor:'Dépenses / Versements',r
 const ICO={caisse:'💵',tresor:'🏦',rapport:'📄',dash:'📊',cat:'🏷️',fs:'🏥',users:'👥',patients:'🔎',factures:'🧾'};
 LBL.factures='Factures';
 async function ventes(){if(!S)return;try{const v=await call('jour');if(S)$('jour').textContent='Ventes du jour : '+fm(v)+' F'}catch(e){}}
-setInterval(()=>{if(!document.hidden)ventes()},30000);
+setInterval(()=>{if(!document.hidden){ventes();if($('an'))suivi()}},30000);
 async function init(){
  if(S&&S.role==='med_commune')S.role='medchef';
  $('out').hidden=!S;$('who').textContent=S?`${S.nom} ${S.prenom} · ${ROLES[S.role]}`:'';$('ban').style.display='none';msg('');
@@ -127,12 +129,12 @@ rapport(){
  $('app').innerHTML=`<div class="card np"><select id="rf2">${FSL.length>1?'<option value="all">Toutes mes formations (cumul)</option>':''}${FSL.map(f=>`<option value="${f.id}">${esc(f.nom)} – ${esc(f.commune)}</option>`).join('')}</select><input id="rm" type="month" value="${mois0()}"><button class="p" onclick="rapport()">Générer le rapport</button></div><div id="rep"></div>`;if(FSL.length)rapport();
 },
 dash(){
- $('app').innerHTML=`<div class="card np"><input id="dmo" type="month" value="${mois0()}" onchange="V.dash2()"></div><div id="dd"></div>`;V.dash2();
+ $('app').innerHTML=`<div class="card np"><input id="dmo" type="month" value="${mois0()}" onchange="V.dash2()"></div><div id="an"><div class="card"><h3 id="at">Recettes et dépenses</h3><select id="sfs" onchange="suivi()">${FSL.length>1?'<option value="all">Toutes mes formations</option>':''}${FSL.map(f=>`<option value="${f.id}">${esc(f.nom)}</option>`).join('')}</select><canvas id="gr" width="720" height="360" style="width:100%;background:#fff;border-radius:8px"></canvas><button class="p" onclick="excelTB()">⬇️ Exporter en Excel</button></div><div id="pj"></div></div><div id="dd"></div>`;V.dash2();
 },
 async dash2(){
+ suivi();
  try{const r=await call('dashboard',{mois:$('dmo').value}),mx=Math.max(1,...r.trend.map(t=>Math.max(t.rec,t.dep)));
- $('dd').innerHTML=`<div class="card"><h3>Tendance (6 mois)</h3>${r.trend.map(t=>`<div>${t.mois}<div class="bar" style="width:${t.rec/mx*100}%;background:var(--g)"></div><div class="bar" style="width:${t.dep/mx*100}%;background:#e0a800"></div><small>Recettes ${fm(t.rec)} · Dépenses ${fm(t.dep)}</small></div>`).join('')}</div>
- <div class="card wrap"><h3>Par formation sanitaire</h3><table><tr><th>FS</th><th class="n">Recettes</th><th class="n">Dépenses</th><th class="n">Versé</th><th class="n">Caisse</th></tr>${r.rows.map(x=>`<tr><td>${esc(x.fs)}<br><small>${esc(x.commune)}</small></td><td class="n">${fm(x.rec)}</td><td class="n">${fm(x.dep)}</td><td class="n">${fm(x.vers)}</td><td class="n">${fm(x.caisse)}</td></tr>`).join('')}</table></div>`}catch(e){$('dd').innerHTML=`<p class="err">${esc(e)}</p>`}
+ $('dd').innerHTML=`<div class="card wrap"><h3>Par formation sanitaire</h3><table><tr><th>FS</th><th class="n">Recettes</th><th class="n">Dépenses</th><th class="n">Versé</th><th class="n">Caisse</th></tr>${r.rows.map(x=>`<tr><td>${esc(x.fs)}<br><small>${esc(x.commune)}</small></td><td class="n">${fm(x.rec)}</td><td class="n">${fm(x.dep)}</td><td class="n">${fm(x.vers)}</td><td class="n">${fm(x.caisse)}</td></tr>`).join('')}</table></div>`}catch(e){$('dd').innerHTML=`<p class="err">${esc(e)}</p>`}
 },
 /* ---------- Catalogue des prix ---------- */
 async cat(){
@@ -172,6 +174,15 @@ async function newPat(){const nom=(pn.value.trim()+' '+pp.value.trim()).trim();i
 function autrePatient(){pat=null;cart=[];fac=null;V.caisse()}
 async function listeFactures(){try{const l=await call('factures',{date:fd.value});$('fl').innerHTML=l.length?l.map(f=>`<div class="card"><b>${esc(f.numero)}</b> – ${fm(f.total)} F<br><small>${esc(f.centre)} · ${esc(f.patient)} · ${esc(f.caissier)}</small><br>${f.annulee?'<span class="err">Annulée</span>':`<button class="s d" onclick="annulerFacture('${esc(f.numero)}')">Annuler</button>`}</div>`).join(''):'<small>Aucune facture à cette date.</small>'}catch(e){msg(e)}}
 async function annulerFacture(numero){const motif=prompt('Annuler la facture '+numero+' ? Indiquez le motif :');if(!motif)return;try{msg(await call('annuler',{numero,motif}),1);listeFactures();ventes()}catch(e){msg(e)}}
+let donneesTB=null;
+async function suivi(){try{const mois=$('dmo').value,d=await call('suivi',{mois,fs:$('sfs').value});if(!$('gr'))return;donneesTB={d,mois,titre:'ComptaFS – '+($('sfs').selectedOptions[0]?.textContent||'')+' – '+mois.slice(0,4)};
+ $('at').textContent='Recettes et dépenses '+mois.slice(0,4);graphique(d.mois);
+ $('pj').innerHTML=`<div class="card"><h3>Point journalier (${mois.slice(5)}/${mois.slice(0,4)})</h3>${d.jours.length?d.jours.map(j=>`<p><b>${j.date.split('-').reverse().join('/')} – ${fm(j.recette)} F</b><br><small>${esc(j.centre)}</small></p>${j.patients.length?`<table><tr><th>Patient</th><th class="n">Passages</th></tr>${j.patients.map(p=>`<tr><td>${esc(p.nom)}<br><small>${esc(p.code)}</small></td><td class="n">${p.fois}</td></tr>`).join('')}</table>`:''}`).join(''):'<small>Aucune recette ce mois.</small>'}</div>`}catch(e){msg(e)}}
+function graphique(m){const c=$('gr').getContext('2d'),mx=Math.max(1,...m.flatMap(x=>[x.rec,x.dep]));c.fillStyle='#fff';c.fillRect(0,0,720,360);c.font='13px sans-serif';
+ c.fillStyle='#0b6e4f';c.fillRect(90,10,14,14);c.fillStyle='#e0a800';c.fillRect(210,10,14,14);c.fillStyle='#222';c.textAlign='left';c.fillText('Recettes',110,22);c.fillText('Dépenses',230,22);
+ c.textAlign='right';for(let i=0;i<=4;i++){const y=320-i*68;c.fillStyle='#ddd';c.fillRect(75,y,640,1);c.fillStyle='#222';c.fillText(fm(Math.round(mx*i/4)),70,y+4)}
+ c.textAlign='center';'Jan Fév Mar Avr Mai Juin Juil Août Sep Oct Nov Déc'.split(' ').forEach((n,i)=>{const x=80+i*53;[['rec','#0b6e4f',0],['dep','#e0a800',20]].forEach(([k,col,dx])=>{const h=m[i][k]/mx*272;c.fillStyle=col;c.fillRect(x+dx,320-h,19,h)});c.fillStyle='#222';c.fillText(n,x+20,340)})}
+async function excelTB(){if(!donneesTB)return;try{const wb=await classeurTB(ExcelJS,donneesTB.d,donneesTB.titre,$('gr').toDataURL('image/png')),nom='tableau-de-bord-'+donneesTB.mois+'.xlsx',blob=new Blob([await wb.xlsx.writeBuffer()],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=nom;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}catch(e){msg('Impossible de créer le fichier Excel')}}
 async function chercherDossier(){try{const r=await call('patientFind',{q:dq.value});$('dossier').innerHTML='';$('dr').innerHTML=r.length?r.map(p=>`<button class="s" onclick="voirDossier('${esc(p.code)}',this)">${esc(p.code)} ${esc(p.nom)}</button> `).join(''):'<small>Aucun patient trouvé.</small>'}catch(e){msg(e)}}
 function voirDossier(code,b){$('dossier').innerHTML=`<p><b>${esc(b.textContent)}</b></p>`+histBox(code);$('dossier').querySelector('details').open=true}
 async function histo(code){const e=$('hl');if(hd.value&&ha.value&&hd.value>ha.value)return msg('La date de début dépasse la date de fin');e.textContent='Recherche…';try{const l=await call('patientHist',{code,du:hd.value,au:ha.value});
@@ -206,10 +217,10 @@ async function rapport(){
  try{const r=await call('report',{fs:$('rf2').value,mois:$('rm').value});const [an,mo]=$('rm').value.split('-');
  const nom=$('rf2').value==='all'?'Cumul de '+FSL.length+' formations':(FSL.find(f=>String(f.id)===$('rf2').value)||{}).nom;
  donneesA12a={r,e:{fs:nom,mois:MOIS[mo-1],annee:an.slice(2),date:new Date().toLocaleDateString('fr-FR')}};
- $('rep').innerHTML=`<div class="card"><input id="adep" placeholder="Département" value="${esc(memo('a12dep'))}" onchange="tracerA12a()"><input id="azs" placeholder="Zone sanitaire" value="${esc(memo('a12zs'))}" onchange="tracerA12a()"><button class="p" onclick="pdfA12a()">🖨️ PDF à imprimer (A4)</button><small>Versements en banque du mois : ${fm(r.TV)} F</small></div><canvas id="a12" style="width:100%;background:#fff"></canvas>`;
+ $('rep').innerHTML=`<div class="card"><button class="p" onclick="pdfA12a()">🖨️ PDF à imprimer (A4)</button><small>Versements en banque du mois : ${fm(r.TV)} F</small></div><canvas id="a12" style="width:100%;background:#fff"></canvas>`;
  tracerA12a()}catch(e){msg(e)}
 }
-function tracerA12a(){const e={...donneesA12a.e,departement:adep.value,zone:azs.value};try{localStorage.setItem('a12dep',adep.value);localStorage.setItem('a12zs',azs.value)}catch(x){}
+function tracerA12a(){const e={...donneesA12a.e,departement:'ZOU',zone:'Djidja-Abomey-Agbangnizoun'};
  const fond=new Image();fond.onload=()=>dessinerA12a($('a12'),fond,donneesA12a.r,e);fond.onerror=()=>msg('Canevas A12a introuvable');fond.src='a12a.png'}
 async function pdfA12a(){try{const d=new window.jspdf.jsPDF({unit:'mm',format:'a4'});d.addImage($('a12').toDataURL('image/jpeg',.92),'JPEG',0,0,210,297);const nom='A12a-'+$('rm').value+'.pdf',file=new File([d.output('blob')],nom,{type:'application/pdf'});if(navigator.canShare?.({files:[file]}))await navigator.share({files:[file]});else d.save(nom)}catch(e){if(e.name!=='AbortError')msg('Impossible de créer le PDF')}}
 async function fsAdd(){try{await call('fsAdd',{commune:an.value,arrondissement:aa.value,nom:af.value});await V.fs();msg('Formation sanitaire ajoutée',1)}catch(e){msg(e)}}

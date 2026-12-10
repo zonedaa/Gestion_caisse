@@ -31,11 +31,13 @@ h3{margin:4px 0 8px}small{opacity:.75}summary{cursor:pointer;font-weight:600;pad
 <div style="flex:1"><b>ComptaFS</b><br><small id="who"></small></div><button id="out" hidden onclick="logout()">Quitter</button></header>
 <div id="inst" style="background:var(--g2);padding:10px 14px;display:none;align-items:center;gap:10px"><span style="flex:1">Installer ComptaFS sur cet appareil</span><button class="s" onclick="installApp()">Installer</button><button class="s" onclick="this.parentNode.style.display='none'">✕</button></div>
 <nav id="nav"></nav><div id="ban"></div><main><p id="msg"></p><div id="app"></div></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="facture.js"></script>
 <script>
 const API="https://script.google.com/macros/s/AKfycbxlhYZx1xlGSqrwUoLI_unQOhmmoIkNY9vnIUg5lXD6Bzp4SP3e2TtQznYmvD2NGKA-/exec";
 const REC={1:'Médicaments et consommables',2:'Carnets et cartes',3:'Consultations soins curatifs',4:'Accouchements',5:'SMI (CPN, CPoN, PF)',6:'Hospitalisations / Mise en observation',7:'Chirurgie',8:'Laboratoire',9:'Radiologie',10:'Autres prestations',11:'Intérêts reçus',12:'Autres recettes, apports financiers'};
 const DEP={14:'Médicaments et matériel à céder',15:'Petit matériel et consommables',16:'Énergie, eau et combustibles',17:'Fournitures de bureau, produits d’entretien, pièces',18:'Transport et déplacement',19:'Autres services et entretien',20:'Contribution au fonctionnement EEZS',21:'Fonctionnement des COGECS',22:'Autres dépenses',23:'Personnel',24:'Primes et gratifications pour personnel',25:'Frais de tenue de compte',27:'Construction',28:'Équipement'};
-const ROLES={commis:'Commis',chef_poste:'Chef de poste',gest_commune:'Gestionnaire comptable commune',medchef:'Médecin-chef commune',med_commune:'Médecin de commune',gest_zs:'Gestionnaire comptable zone sanitaire',admin:'Administrateur'};
+const ROLES={commis:'Commis',chef_poste:'Chef de poste',gest_commune:'Gestionnaire comptable commune',medchef:'Médecin-chef commune',gest_zs:'Gestionnaire comptable zone sanitaire',admin:'Administrateur'};
 let S=JSON.parse(localStorage.getItem('cfs2')||'null'),pat=null,cart=[],cat=[],FSL=[],FSP=[],CATL=[];
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),fm=n=>new Intl.NumberFormat('fr-FR').format(Math.round(n||0));
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -46,16 +48,17 @@ async function call(action,d={}){
  try{j=await r.json()}catch(e){throw 'Réponse invalide du serveur : redéployez Code.gs (Déployer > Gérer les déploiements > Nouvelle version).'}
  if(!j.ok){if(/Session expirée/.test(j.error)&&S)logout();throw j.error}return j.data}
 const msg=(t,ok)=>{const e=$('msg');if(e){e.className=ok?'ok':'err';e.textContent=t;if(t)scrollTo(0,0)}};
-const CRE={admin:['gest_zs','gest_commune','medchef','med_commune','chef_poste','commis'],gest_zs:['gest_commune','medchef','med_commune','chef_poste','commis'],gest_commune:['chef_poste','commis'],medchef:['chef_poste','commis'],med_commune:['chef_poste','commis']};
+const CRE={admin:['gest_zs','gest_commune','medchef','chef_poste','commis'],gest_zs:['gest_commune','medchef','chef_poste','commis'],gest_commune:['chef_poste','commis'],medchef:['chef_poste','commis']};
 function createUI(){const r=CRE[S.role]||[];if(!r.length)return'';const coms=[...new Set(FSL.map(f=>f.commune))].sort(),zs=['admin','gest_zs'].includes(S.role);
  return `<details><summary>➕ Créer un compte (activé immédiatement)</summary><div class="row"><input id="un" placeholder="Nom"><input id="up" placeholder="Prénom"></div><input id="ut" placeholder="Téléphone"><select id="ur" onchange="cUI()">${r.map(k=>`<option value="${k}">${ROLES[k]}</option>`).join('')}</select>${zs?`<select id="uc" onchange="cFs()"><option value="">Commune</option>${coms.map(c=>`<option>${esc(c)}</option>`).join('')}</select>`:''}<select id="uf"></select><input id="uw" type="password" placeholder="Mot de passe (6 caractères min.)"><button class="p" onclick="mkUser()">Créer le compte</button></details>`}
 function cUI(){if(!$('ur'))return;const r=$('ur').value;if($('uc'))$('uc').style.display=r==='gest_zs'?'none':'';$('uf').style.display=['commis','chef_poste'].includes(r)?'':'none'}
 function cFs(){if(!$('uf'))return;const c=$('uc')?$('uc').value:S.commune;$('uf').innerHTML='<option value="">Formation sanitaire</option>'+FSL.filter(f=>f.commune==c).map(f=>`<option value="${f.id}">${esc(f.nom)}</option>`).join('')}
 async function mkUser(){try{msg(await call('userCreate',{nom:un.value,prenom:up.value,tel:ut.value,role:ur.value,commune:$('uc')?uc.value:S.commune,fs:uf.value,pw:uw.value}),1);V.users()}catch(e){msg(e)}}
 function logout(){S=null;localStorage.removeItem('cfs2');init()}
-const TABS={commis:['caisse','compte'],chef_poste:['caisse','tresor','rapport','dash','users','compte'],gest_commune:['rapport','dash','cat','users','compte'],medchef:['rapport','dash','cat','users','compte'],med_commune:['rapport','dash','cat','users','compte'],gest_zs:['rapport','dash','cat','fs','users','compte'],admin:['users','fs','cat','rapport','dash','compte']};
-const LBL={caisse:'Caisse',tresor:'Dépenses / Versements',rapport:'Rapport A12a',dash:'Tableau de bord',cat:'Catalogue des prix',fs:'Établissements',users:'Utilisateurs',compte:'Mon compte'};
+const TABS={commis:['caisse','patients','compte'],chef_poste:['caisse','tresor','rapport','dash','users','patients','compte'],gest_commune:['rapport','dash','cat','users','patients','compte'],medchef:['rapport','dash','cat','users','patients','compte'],gest_zs:['rapport','dash','cat','fs','users','patients','compte'],admin:['users','fs','cat','rapport','dash','compte']};
+const LBL={patients:'Patients',caisse:'Caisse',tresor:'Dépenses / Versements',rapport:'Rapport A12a',dash:'Tableau de bord',cat:'Catalogue des prix',fs:'Établissements',users:'Utilisateurs',compte:'Mon compte'};
 async function init(){
+ if(S&&S.role==='med_commune')S.role='medchef';
  $('out').hidden=!S;$('who').textContent=S?`${S.nom} ${S.prenom} · ${ROLES[S.role]}`:'';$('ban').style.display='none';msg('');
  if(!S){$('nav').innerHTML='';return auth()}
  const t=TABS[S.role];$('nav').innerHTML=t.map(x=>`<button id="t_${x}" onclick="go('${x}')">${LBL[x]}</button>`).join('');
@@ -90,14 +93,16 @@ async function reg(){
  try{msg(await call('register',{nom:$('rn').value,prenom:$('rpn').value,tel:$('rt').value,pw:$('rp').value,role:$('rr').value,commune:$('rc').value,fs:$('rf').value}),1)}catch(e){msg(e)}}
 const csv=t=>t.split(/\r?\n/).filter(l=>l.trim()).map(l=>l.split(l.includes('\t')?'\t':l.includes(';')?';':',').map(x=>x.trim().replace(/^"|"$/g,'')));
 const strip=r=>r.length&&/^(commune|code)$/i.test(String(r[0][0]))?r.slice(1):r;
+const histBox=code=>`<details><summary>📋 Historique du patient</summary><div class="row"><label>Du <input id="hd" type="date"></label><label>Au <input id="ha" type="date"></label></div><button class="s" onclick="histo('${esc(code)}')">Afficher les actes</button><div id="hl"></div></details>`;
 const V={
+patients(){$('app').innerHTML=`<div class="card"><h3>Dossier patient</h3><input id="dq" placeholder="Nom, ou code complet si autre centre" oninput="chercherDossier()"><div id="dr"></div><div id="dossier"></div></div>`},
 /* ---------- Caisse ---------- */
 async caisse(){
  try{cat=await call('catList')}catch(e){cat=[]}
  $('app').innerHTML=`<div class="card"><h3>1. Patient</h3><div id="pp">${pat?`<b>${esc(pat.code)}</b> – ${esc(pat.nom)}`:'<small>Aucun patient sélectionné</small>'}</div>
  <div class="row"><input id="pn" placeholder="Nom du patient"><input id="pt" placeholder="Téléphone"></div><button class="p" onclick="newPat()">Nouveau patient (code automatique)</button>
- <input id="pq" placeholder="Rechercher par code ou nom" oninput="findPat()"><div id="pr"></div></div>
- <div class="card"><h3>2. Prestations</h3>${cat.length?'':'<p class="err">Le catalogue des prix de votre commune est vide : demandez au gestionnaire de l’importer.</p>'}<input id="cf" placeholder="Filtrer le catalogue…" oninput="catFilter()"><select id="cs" size="6"></select><button class="s" onclick="addLine()">Ajouter au lot</button><div id="cart"></div></div>`;
+ <input id="pq" placeholder="Nom, ou code complet si autre centre" oninput="findPat()"><div id="pr"></div>${pat?histBox(pat.code):''}</div>
+ <div class="card"><h3>2. Prestations</h3>${cat.length?'':'<p class="err">Le catalogue des prix de votre commune est vide : demandez au gestionnaire de l’importer.</p>'}<input id="cf" placeholder="Filtrer le catalogue…" oninput="catFilter()"><select id="cs" size="6"></select><button class="s" onclick="addLine()">Ajouter au lot</button><div id="cart"></div><div id="fac"></div></div>`;showFac();
  catFilter();drawCart();
 },
 tresor(){
@@ -151,11 +156,18 @@ compte(){
 }};
 /* ---------- Actions ---------- */
 async function newPat(){try{pat=await call('patientNew',{nom:pn.value,tel:pt.value});V.caisse()}catch(e){msg(e)}}
+async function chercherDossier(){try{const r=await call('patientFind',{q:dq.value});$('dossier').innerHTML='';$('dr').innerHTML=r.length?r.map(p=>`<button class="s" onclick="voirDossier('${esc(p.code)}',this)">${esc(p.code)} ${esc(p.nom)}</button> `).join(''):'<small>Aucun patient trouvé.</small>'}catch(e){msg(e)}}
+function voirDossier(code,b){$('dossier').innerHTML=`<p><b>${esc(b.textContent)}</b></p>`+histBox(code);$('dossier').querySelector('details').open=true}
+async function histo(code){const e=$('hl');if(hd.value&&ha.value&&hd.value>ha.value)return msg('La date de début dépasse la date de fin');e.textContent='Recherche…';try{const l=await call('patientHist',{code,du:hd.value,au:ha.value});
+ e.innerHTML=l.length?`<div class="wrap"><table><tr><th>Date / centre</th><th>Désignation</th><th class="n">Qté</th><th class="n">P.U.</th><th class="n">Montant</th></tr>${l.map(o=>`<tr><td>${esc(o.date.split('-').reverse().join('/'))}<br><small>${esc(o.centre)}</small></td><td>${esc(o.libelle)}</td><td class="n">${o.qte}</td><td class="n">${fm(o.pu)}</td><td class="n">${fm(o.montant)}</td></tr>`).join('')}</table></div><p><b>Total : ${fm(l.reduce((t,o)=>t+o.montant,0))} F</b></p>`:'<small>Aucun acte sur cette période.</small>'}catch(x){e.textContent='';msg(x)}}
 async function findPat(){const r=await call('patientFind',{q:pq.value});$('pr').innerHTML=r.map(p=>`<button class="s" onclick='pat={code:"${esc(p.code)}",nom:"${esc(p.nom)}"};V.caisse()'>${esc(p.code)} ${esc(p.nom)}</button> `).join('')}
 function catFilter(){const f=norm($('cf').value);$('cs').innerHTML=cat.filter(c=>norm(c.libelle+c.code).includes(f)).map(c=>`<option value="${c.id}">${esc(c.libelle)} – ${fm(c.prix)} F [${c.cadran}]</option>`).join('')}
 function addLine(){const c=cat.find(x=>x.id==$('cs').value);if(c){const l=cart.find(x=>x.id==c.id);l?l.qte++:cart.push({id:c.id,qte:1});drawCart()}}
-function drawCart(){const e=$('cart');if(!e)return;let t=0;e.innerHTML=cart.length?`<table>${cart.map((l,i)=>{const c=cat.find(x=>x.id==l.id);t+=c.prix*l.qte;return`<tr><td>${esc(c.libelle)}<br><small>${fm(c.prix)} F</small></td><td><input type="number" min="1" value="${l.qte}" onchange="cart[${i}].qte=+this.value;drawCart()"></td><td class="n">${fm(c.prix*l.qte)}</td><td><button class="s" onclick="cart.splice(${i},1);drawCart()">✕</button></td></tr>`}).join('')}<tr class="tot"><td colspan="2">Total</td><td class="n" colspan="2">${fm(t)} F</td></tr></table><button class="p" onclick="valider()">Valider le lot (définitif)</button>`:''}
-async function valider(){if(!pat)return msg('Sélectionnez ou créez un patient');if(!confirm('Valider ce lot ? Il ne pourra plus être modifié.'))return;try{const r=await call('ops',{patient:pat.code,lines:cart});cart=[];drawCart();msg('Lot validé : '+fm(r.total)+' F',1)}catch(e){msg(e)}}
+function drawCart(){const e=$('cart');if(!e)return;let t=0;e.innerHTML=cart.length?`<table>${cart.map((l,i)=>{const c=cat.find(x=>x.id==l.id);t+=c.prix*l.qte;return`<tr><td>${esc(c.libelle)}<br><small>${fm(c.prix)} F</small></td><td><input type="number" min="1" value="${l.qte}" onchange="cart[${i}].qte=+this.value;drawCart()"></td><td class="n">${fm(c.prix*l.qte)}</td><td><button class="s" onclick="cart.splice(${i},1);drawCart()">✕</button></td></tr>`}).join('')}<tr class="tot"><td colspan="2">Total</td><td class="n" colspan="2">${fm(t)} F</td></tr></table><input id="recu" type="number" min="0" placeholder="Montant reçu (facultatif)"><button class="p" onclick="valider()">Valider le lot (définitif)</button>`:''}
+let fac=null;
+function showFac(){const e=$('fac');if(e)e.innerHTML=fac&&fac.caissier===S.nom+' '+S.prenom?`<button class="p" onclick="imprimer()">🧾 Facture PDF n° ${esc(fac.numero)}</button>`:''}
+async function imprimer(){try{const d=facturePDF(fac),nom='facture-'+fac.numero+'.pdf',file=new File([d.output('blob')],nom,{type:'application/pdf'});if(navigator.canShare?.({files:[file]}))await navigator.share({files:[file]});else d.save(nom)}catch(e){if(e.name!=='AbortError')msg('Impossible de créer la facture')}}
+async function valider(){if(!pat)return msg('Sélectionnez ou créez un patient');const recu=+($('recu')?.value||0);if(recu){const du=cart.reduce((t,l)=>t+cat.find(x=>x.id==l.id).prix*l.qte,0);if(recu<du)return msg('Montant reçu insuffisant')}if(!confirm('Valider ce lot ? Il ne pourra plus être modifié.'))return;try{const r=await call('ops',{patient:pat.code,lines:cart});fac={...r,recu};cart=[];drawCart();showFac();msg('Lot validé : '+fm(r.total)+' F',1)}catch(e){msg(e)}}
 async function post(a,d,c){if(!confirm(c))return;try{await call(a,d);msg('Enregistré',1)}catch(e){msg(e)}}
 async function rapport(){
  try{const r=await call('report',{fs:$('rf2').value,mois:$('rm').value}),n=fm,row=(l,k,o)=>`<tr><td>(${k}) ${l}</td><td class="n">${n(o[k])}</td></tr>`;

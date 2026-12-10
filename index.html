@@ -35,7 +35,7 @@ h3{margin:4px 0 8px}small{opacity:.75}summary{cursor:pointer;font-weight:600;pad
 const API="https://script.google.com/macros/s/AKfycbxlhYZx1xlGSqrwUoLI_unQOhmmoIkNY9vnIUg5lXD6Bzp4SP3e2TtQznYmvD2NGKA-/exec";
 const REC={1:'Médicaments et consommables',2:'Carnets et cartes',3:'Consultations soins curatifs',4:'Accouchements',5:'SMI (CPN, CPoN, PF)',6:'Hospitalisations / Mise en observation',7:'Chirurgie',8:'Laboratoire',9:'Radiologie',10:'Autres prestations',11:'Intérêts reçus',12:'Autres recettes, apports financiers'};
 const DEP={14:'Médicaments et matériel à céder',15:'Petit matériel et consommables',16:'Énergie, eau et combustibles',17:'Fournitures de bureau, produits d’entretien, pièces',18:'Transport et déplacement',19:'Autres services et entretien',20:'Contribution au fonctionnement EEZS',21:'Fonctionnement des COGECS',22:'Autres dépenses',23:'Personnel',24:'Primes et gratifications pour personnel',25:'Frais de tenue de compte',27:'Construction',28:'Équipement'};
-const ROLES={commis:'Commis',chef_poste:'Chef de poste',gest_commune:'Gestionnaire comptable commune',medchef:'Médecin-chef commune',gest_zs:'Gestionnaire comptable zone sanitaire',admin:'Administrateur'};
+const ROLES={commis:'Commis',chef_poste:'Chef de poste',gest_commune:'Gestionnaire comptable commune',medchef:'Médecin-chef commune',med_commune:'Médecin de commune',gest_zs:'Gestionnaire comptable zone sanitaire',admin:'Administrateur'};
 let S=JSON.parse(localStorage.getItem('cfs2')||'null'),pat=null,cart=[],cat=[],FSL=[],FSP=[],CATL=[];
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),fm=n=>new Intl.NumberFormat('fr-FR').format(Math.round(n||0));
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -46,8 +46,14 @@ async function call(action,d={}){
  try{j=await r.json()}catch(e){throw 'Réponse invalide du serveur : redéployez Code.gs (Déployer > Gérer les déploiements > Nouvelle version).'}
  if(!j.ok){if(/Session expirée/.test(j.error)&&S)logout();throw j.error}return j.data}
 const msg=(t,ok)=>{const e=$('msg');if(e){e.className=ok?'ok':'err';e.textContent=t;if(t)scrollTo(0,0)}};
+const CRE={admin:['gest_zs','gest_commune','medchef','med_commune','chef_poste','commis'],gest_zs:['gest_commune','medchef','med_commune','chef_poste','commis'],gest_commune:['chef_poste','commis'],medchef:['chef_poste','commis'],med_commune:['chef_poste','commis']};
+function createUI(){const r=CRE[S.role]||[];if(!r.length)return'';const coms=[...new Set(FSL.map(f=>f.commune))].sort(),zs=['admin','gest_zs'].includes(S.role);
+ return `<details><summary>➕ Créer un compte (activé immédiatement)</summary><div class="row"><input id="un" placeholder="Nom"><input id="up" placeholder="Prénom"></div><input id="ut" placeholder="Téléphone"><select id="ur" onchange="cUI()">${r.map(k=>`<option value="${k}">${ROLES[k]}</option>`).join('')}</select>${zs?`<select id="uc" onchange="cFs()"><option value="">Commune</option>${coms.map(c=>`<option>${esc(c)}</option>`).join('')}</select>`:''}<select id="uf"></select><input id="uw" type="password" placeholder="Mot de passe (6 caractères min.)"><button class="p" onclick="mkUser()">Créer le compte</button></details>`}
+function cUI(){if(!$('ur'))return;const r=$('ur').value;if($('uc'))$('uc').style.display=r==='gest_zs'?'none':'';$('uf').style.display=['commis','chef_poste'].includes(r)?'':'none'}
+function cFs(){if(!$('uf'))return;const c=$('uc')?$('uc').value:S.commune;$('uf').innerHTML='<option value="">Formation sanitaire</option>'+FSL.filter(f=>f.commune==c).map(f=>`<option value="${f.id}">${esc(f.nom)}</option>`).join('')}
+async function mkUser(){try{msg(await call('userCreate',{nom:un.value,prenom:up.value,tel:ut.value,role:ur.value,commune:$('uc')?uc.value:S.commune,fs:uf.value,pw:uw.value}),1);V.users()}catch(e){msg(e)}}
 function logout(){S=null;localStorage.removeItem('cfs2');init()}
-const TABS={commis:['caisse','compte'],chef_poste:['caisse','tresor','rapport','dash','users','compte'],gest_commune:['rapport','dash','cat','users','compte'],medchef:['rapport','dash','cat','users','compte'],gest_zs:['rapport','dash','cat','fs','users','compte'],admin:['users','fs','cat','rapport','dash','compte']};
+const TABS={commis:['caisse','compte'],chef_poste:['caisse','tresor','rapport','dash','users','compte'],gest_commune:['rapport','dash','cat','users','compte'],medchef:['rapport','dash','cat','users','compte'],med_commune:['rapport','dash','cat','users','compte'],gest_zs:['rapport','dash','cat','fs','users','compte'],admin:['users','fs','cat','rapport','dash','compte']};
 const LBL={caisse:'Caisse',tresor:'Dépenses / Versements',rapport:'Rapport A12a',dash:'Tableau de bord',cat:'Catalogue des prix',fs:'Établissements',users:'Utilisateurs',compte:'Mon compte'};
 async function init(){
  $('out').hidden=!S;$('who').textContent=S?`${S.nom} ${S.prenom} · ${ROLES[S.role]}`:'';$('ban').style.display='none';msg('');
@@ -112,15 +118,15 @@ async dash2(){
 },
 /* ---------- Catalogue des prix ---------- */
 async cat(){
- const multi=['admin','gest_zs'].includes(S.role);
+ const multi=['admin','gest_zs'].includes(S.role),canImp=['gest_zs','gest_commune'].includes(S.role);
  try{FSL=await call('myFs')}catch(e){}
  const coms=[...new Set(FSL.map(f=>f.commune))].sort();
- $('app').innerHTML=`<div class="card"><h3>Importer / actualiser le catalogue des prix</h3>
+ $('app').innerHTML=(canImp?`<div class="card"><h3>Importer / actualiser le catalogue des prix</h3>
  ${multi?`<select id="cc" onchange="showCat()"><option value="">Choisir la commune…</option><option value="*">Toutes les communes</option>${coms.map(c=>`<option>${esc(c)}</option>`).join('')}</select>`:`<small>Commune : <b>${esc(S.commune)}</b></small>`}
  <select id="cm"><option value="update">Mettre à jour (prix modifiés, nouveaux produits ajoutés, le reste conservé)</option><option value="replace">Remplacer tout le catalogue par ce fichier</option></select>
  <small>Colonnes : code ; libellé ; prix ; cadran (1 à 12). Cadrans : 1 Médicaments · 2 Carnets/cartes · 3 Consultations · 4 Accouchements · 5 SMI · 6 Hospitalisations · 7 Chirurgie · 8 Laboratoire · 9 Radiologie · 10 Autres prestations · 11 Intérêts · 12 Autres recettes</small>
  <input type="file" accept=".csv,.txt" onchange="fromFile(this,'ct')"><textarea id="ct" rows="7" placeholder="PARA500;Paracétamol 500mg;100;1&#10;CONS;Consultation;500;3"></textarea>
- <button class="p" onclick="impCat()">Importer</button></div>
+ <button class="s" onclick="canevas()">⬇ Télécharger le canevas (catalogue actuel)</button><button class="p" onclick="impCat()">Importer</button></div>`:`<div class="card"><small>Seuls les gestionnaires (commune ou zone sanitaire) peuvent importer un nouveau catalogue. Il s’applique ensuite à tous.</small></div>`)+`
  <div class="card"><h3>Catalogue en vigueur</h3><input id="cq" placeholder="Rechercher…" oninput="drawCat()"><div id="cl"><small>${multi?'Choisissez une commune.':''}</small></div></div>`;
  if(!multi)showCat();
 },
@@ -138,7 +144,7 @@ async fs(){
 async users(){
  $('app').innerHTML='<div class="card wrap" id="ul">…</div>';
  try{const u=await call('users'),fn=id=>(FSL.find(f=>f.id==id)||{}).nom||id||'';
- $('ul').innerHTML=`<h3>Comptes</h3>`+(u.length?`<table>${u.map(x=>`<tr><td><b>${esc(x.nom)} ${esc(x.prenom)}</b> <span class="tag">${x.statut=='en_attente'?'⏳ en attente':x.statut=='actif'?'actif':'refusé'}</span><br><small>${ROLES[x.role]}${x.commune?' · '+esc(x.commune):''}${x.fs?' · '+esc(fn(x.fs)):''}${x.tel?' · '+esc(x.tel):''}</small></td><td>${x.statut!='actif'?`<button class="s" onclick="val('${x.id}','actif')">Valider</button>`:''}${x.statut!='refuse'?`<button class="s d" onclick="val('${x.id}','refuse')">${x.statut=='actif'?'Désactiver':'Refuser'}</button>`:''}${S.role=='admin'?`<button class="s" onclick="rpw('${x.id}')">Mot de passe</button>`:''}</td></tr>`).join('')}</table>`:'<small>Aucun compte à gérer.</small>');pollNotif()}catch(e){msg(e)}
+ $('ul').innerHTML=createUI()+`<h3>Comptes</h3>`+(u.length?`<table>${u.map(x=>`<tr><td><b>${esc(x.nom)} ${esc(x.prenom)}</b> <span class="tag">${x.statut=='en_attente'?'⏳ en attente':x.statut=='actif'?'actif':'refusé'}</span><br><small>${ROLES[x.role]}${x.commune?' · '+esc(x.commune):''}${x.fs?' · '+esc(fn(x.fs)):''}${x.tel?' · '+esc(x.tel):''}</small></td><td>${x.statut!='actif'?`<button class="s" onclick="val('${x.id}','actif')">Valider</button>`:''}${x.statut!='refuse'?`<button class="s d" onclick="val('${x.id}','refuse')">${x.statut=='actif'?'Désactiver':'Refuser'}</button>`:''}${S.role=='admin'?`<button class="s" onclick="rpw('${x.id}')">Mot de passe</button>`:''}</td></tr>`).join('')}</table>`:'<small>Aucun compte à gérer.</small>');cUI();cFs();pollNotif()}catch(e){msg(e)}
 },
 compte(){
  $('app').innerHTML=`<div class="card"><h3>Mon compte</h3><p><b>${esc(S.nom)} ${esc(S.prenom)}</b><br><small>${ROLES[S.role]}</small></p><input id="po" type="password" placeholder="Mot de passe actuel"><input id="pn1" type="password" placeholder="Nouveau mot de passe (6 caractères min.)"><button class="p" onclick="chPw()">Changer le mot de passe</button></div>`;
@@ -181,6 +187,7 @@ async function showCat(){
  const co=$('cc')?$('cc').value:'';if($('cc')&&(!co||co==='*')){CATL=[];$('cl').innerHTML=`<small>${co==='*'?'Choisissez une commune précise pour consulter son catalogue.':''}</small>`;return}
  try{CATL=await call('catList',{commune:co});drawCat()}catch(e){msg(e)}
 }
+function canevas(){const co=$('cc')?$('cc').value:'';const l=CATL.length?CATL:[];const t='code;libelle;prix;cadran\n'+(l.length?l.map(c=>[c.code,c.libelle,c.prix,c.cadran].join(';')).join('\n'):'PARA500;Paracetamol 500mg;100;1');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+t],{type:'text/csv'}));a.download='canevas-catalogue.csv';a.click()}
 function drawCat(){const q=norm($('cq').value),l=CATL.filter(c=>norm(c.code+c.libelle).includes(q));
  $('cl').innerHTML=`<small>${l.length} / ${CATL.length} prestation(s)</small><div class="wrap"><table><tr><th>Code</th><th>Libellé</th><th class="n">Prix</th><th class="n">Cadran</th></tr>${l.slice(0,100).map(c=>`<tr><td>${esc(c.code)}</td><td>${esc(c.libelle)}</td><td class="n">${fm(c.prix)}</td><td class="n">${c.cadran}</td></tr>`).join('')}</table></div>`+(l.length>100?'<small>100 premiers résultats affichés.</small>':'')}
 async function impCat(){

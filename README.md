@@ -1,47 +1,65 @@
-# ComptaFS – Comptabilité des formations sanitaires (Rapport A12a)
+# ComptaFS – Comptabilité des formations sanitaires (Rapport A12a) – version 2
 
-Application web mobile installable (PWA) : enregistrement des prestations par patient,
-catalogue de prix par commune, dépenses, versements, rapport financier mensuel A12a
-généré automatiquement, tableaux de bord par niveau hiérarchique.
+## Contenu
+- `apps-script/Code.gs` → backend, à coller dans Google Apps Script (lié au Google Sheet)
+- `github/`            → tous les fichiers à envoyer à la racine du dépôt GitHub
 
-## Contenu du dossier
-- `apps-script/Code.gs`  → backend, à coller dans Google Apps Script (lié au Google Sheet)
-- `github/`              → tous les fichiers à envoyer dans le dépôt GitHub (à la racine)
+## Étape 1 – Backend
+1. Google Sheet du projet > Extensions > Apps Script. Remplacer tout le contenu par `Code.gs`, enregistrer.
+2. (Facultatif) Modifier en haut du fichier : `ADMIN_NOM`, `ADMIN_PRENOM`, `ADMIN_PW` (compte administrateur),
+   `SALT`, et `ADMIN_NOTIF_EMAIL` (adresse qui reçoit un e-mail à chaque nouvelle inscription).
+   ⚠ Ne changez plus `SALT` après la création des comptes, sinon les mots de passe ne fonctionneront plus.
+3. Exécuter la fonction `setup` une fois (autoriser). Les onglets et le compte administrateur se créent aussi
+   automatiquement à la première connexion.
+   Si vous aviez la version 1, l'ancien onglet « Utilisateurs » est renommé « Utilisateurs_ancien_… » et un nouveau est créé.
+4. Déployer > Gérer les déploiements > (crayon) > Version : Nouvelle version > Déployer.
+   Paramètres : Exécuter en tant que : moi ; Accès : Tout le monde. L'URL /exec reste la même.
+   Test : ouvrir l'URL /exec dans le navigateur → doit afficher {"ok":true,"data":"ComptaFS en ligne"}.
 
-## Étape 1 – Backend (Google Sheet + Apps Script)
-1. Ouvrir le Google Sheet du projet > Extensions > Apps Script.
-2. Remplacer le contenu par `apps-script/Code.gs`, enregistrer.
-3. Choisir la fonction `setup` et cliquer sur Exécuter (autoriser l'accès). Cela crée les onglets
-   Utilisateurs, FS, Catalogue, Patients, Operations, Soldes et le compte administrateur.
-4. Déployer > Nouveau déploiement > Application Web :
-   Exécuter en tant que : moi / Accès : Tout le monde. Copier l'URL se terminant par /exec.
-   (Après toute modification de Code.gs : Déployer > Gérer les déploiements > Nouvelle version.)
-5. Conseil : changer la valeur de `SALT` dans Code.gs AVANT d'exécuter setup().
+## Étape 2 – GitHub Pages
+Envoyer tout le contenu de `github/` à la racine du dépôt, activer Settings > Pages (branche main, /root).
+Si l'URL /exec change un jour, la modifier dans la constante `API` de `index.html`.
 
-## Étape 2 – Frontend (GitHub Pages)
-1. Créer un dépôt GitHub et y envoyer TOUT le contenu du dossier `github/` à la racine.
-2. Vérifier dans `index.html` que la constante `API` contient l'URL /exec de l'étape 1
-   (déjà renseignée avec l'URL fournie ; à remplacer si vous redéployez avec une nouvelle URL).
-3. Settings > Pages > Source : branche main, dossier /(root). Attendre quelques minutes.
-4. Ouvrir le lien https://<compte>.github.io/<depot>/
+## Connexion
+- Identification par NOM + PRÉNOM + mot de passe (plus d'e-mail).
+- Administrateur par défaut : Nom « Admin », Prénom « ComptaFS », mot de passe « Admin@2026 »
+  (à changer dans l'onglet « Mon compte »).
+- Deux personnes ne peuvent pas avoir exactement le même nom et prénom : ajouter un second prénom si besoin.
 
-## Premier démarrage
-- Connexion admin : admin@comptafs.bj / Admin@2026. Pour un autre mot de passe, modifier 'Admin@2026' dans la fonction setup() de Code.gs AVANT de l'exécuter.
-- Onglet Établissements : importer `commune ; arrondissement ; formation sanitaire`.
-- Les utilisateurs créent leur compte ; leur autorité directe le valide (onglet Utilisateurs) :
-  commis ← chef de poste ; chef de poste ← gestionnaire/médecin-chef commune ;
-  gestionnaire/médecin-chef commune ← gestionnaire zone sanitaire ; zone sanitaire ← administrateur.
-- Gestionnaire comptable de la commune : onglet Catalogue, import `code ; libellé ; prix ; cadran (1-12)`.
-- Chef de poste : saisir une seule fois les soldes initiaux (onglet Dépenses / Versements).
-- Commis : onglet Caisse → patient (code automatique) → prestations → Valider le lot (définitif).
-
-## Cadrans du A12a (catalogue)
-1 Médicaments et consommables · 2 Carnets et cartes · 3 Consultations · 4 Accouchements · 5 SMI ·
-6 Hospitalisations · 7 Chirurgie · 8 Laboratoire · 9 Radiologie · 10 Autres prestations ·
-11 Intérêts reçus · 12 Autres recettes
+## Fonctionnement
+- Inscription libre ; le compte est activé par l'autorité directe. L'administrateur voit une alerte 🔔 et un compteur
+  sur l'onglet « Utilisateurs » (et reçoit un e-mail si `ADMIN_NOTIF_EMAIL` est renseigné). Il peut valider, refuser,
+  désactiver et réinitialiser le mot de passe de n'importe quel compte.
+  Chaîne de validation : commis ← chef de poste ; chef de poste ← gestionnaire / médecin-chef commune ;
+  gestionnaire / médecin-chef commune ← gestionnaire zone sanitaire ; zone sanitaire ← administrateur.
+- Onglet « Établissements » (administrateur, gestionnaire zone sanitaire) : liste modifiable, ajout direct,
+  suppression (refusée s'il existe déjà des opérations ou des comptes), renommage d'une commune ; l'import CSV
+  reste disponible en option.
+- Onglet « Catalogue des prix » (gestionnaire commune, médecin-chef commune, gestionnaire zone sanitaire, administrateur) :
+  import d'un fichier actualisé (code ; libellé ; prix ; cadran 1-12). Mode « Mettre à jour » : prix modifiés,
+  nouveaux produits ajoutés, le reste conservé. Mode « Remplacer » : le fichier devient le catalogue. La zone sanitaire
+  peut appliquer le fichier à une commune ou à toutes. Les opérations déjà validées gardent leur ancien prix.
+- Les opérations validées (prestations, dépenses, versements, soldes initiaux) ne sont jamais modifiables.
 
 ## Installation sur téléphone
-Android/Chrome : bouton « Installer » affiché à l'ouverture. iPhone/Safari : Partager > Sur l'écran d'accueil.
+Android/Chrome : bouton « Installer ». iPhone/Safari : Partager > Sur l'écran d'accueil.
 
-## Limites de cette version
-Pas de mode hors ligne pour la saisie, pas d'export Excel, pas de changement de mot de passe dans l'application.
+## Mise à jour v3
+- Catalogue S2 2026 (572 produits) préchargé : il est copié automatiquement dans chaque commune qui n'a pas encore de catalogue.
+  Un nouveau catalogue (canevas : code ; libellé ; prix ; cadran) peut être importé **uniquement par le gestionnaire commune ou le gestionnaire zone sanitaire**
+  (bouton « Télécharger le canevas » dans l'onglet Catalogue). Les médecins et l'administrateur le consultent seulement.
+- Validation des inscriptions : administrateur (tous), gestionnaire zone sanitaire (tous les comptes de la zone),
+  gestionnaire commune / médecin-chef / médecin de commune (chefs de poste et commis de leur commune), chef de poste (commis de son poste).
+- Nouveau rôle « Médecin de commune » ; médecin-chef et médecin de commune ont les mêmes onglets et statistiques que le gestionnaire commune.
+- Création directe de comptes (activés immédiatement) depuis l'onglet « Utilisateurs ».
+- Redéployer Code.gs (nouvelle version) puis envoyer `github/` ; exécuter `setup` une fois pour charger le catalogue.
+
+## v9
+- Le rôle « Médecin de commune » est supprimé : les comptes existants deviennent « Médecin-chef commune ».
+- Onglet « Patients » : historique consultable par commis, chef de poste, gestionnaire commune, médecin-chef et gestionnaire zone sanitaire.
+
+## Mots de passe visibles (v4)
+- Onglet « Utilisateurs » du Google Sheet, colonne `mdp` : mot de passe en clair, modifiable directement.
+- Chaque utilisateur voit le sien dans « Mon compte ».
+- Les anciens mots de passe (suite de 64 caractères) deviennent lisibles à la prochaine connexion. Ne changez pas `SALT` d'ici là.
+- ⚠ Ne partagez pas le Google Sheet : toute personne qui l'ouvre peut se connecter à la place des autres.

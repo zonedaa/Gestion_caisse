@@ -181,7 +181,7 @@ async users(){
  $('ul').innerHTML=createUI()+`<h3>Comptes</h3>`+(u.length?`<table>${u.map(x=>`<tr><td><b>${esc(x.nom)} ${esc(x.prenom)}</b> <span class="tag">${x.statut=='en_attente'?'⏳ en attente':x.statut=='actif'?'actif':'refusé'}</span><br><small>${ROLES[x.role]}${x.commune?' · '+esc(x.commune):''}${x.fs?' · '+esc(fn(x.fs)):''}${x.tel?' · '+esc(x.tel):''}</small></td><td>${x.statut!='actif'?`<button class="s" onclick="val('${x.id}','actif')">Valider</button>`:''}${x.statut!='refuse'?`<button class="s d" onclick="val('${x.id}','refuse')">${x.statut=='actif'?'Désactiver':'Refuser'}</button>`:''}${S.role=='admin'?`<button class="s" onclick="rpw('${x.id}')">Mot de passe</button>`:''}</td></tr>`).join('')}</table>`:'<small>Aucun compte à gérer.</small>');cUI();cFs();pollNotif()}catch(e){msg(e)}
 },
 compte(){
- $('app').innerHTML=`<div class="card"><h3>Mon compte</h3><p><b>${esc(S.nom)} ${esc(S.prenom)}</b><br><small>${ROLES[S.role]}</small></p><p>Mot de passe actuel : <b id="mp">chargement…</b></p><input id="po" type="password" placeholder="Mot de passe actuel"><input id="pn1" type="password" placeholder="Nouveau mot de passe (6 caractères min.)"><button class="p" onclick="chPw()">Changer le mot de passe</button><p>Couleur de l’application</p><div class="row">${Object.keys(TEINTES).map(k=>`<button class="s" style="background:${TEINTES[k][0]};color:#fff" onclick="theme('${k}')">${k}</button>`).join('')}</div><button class="s d" onclick="logout()">Se déconnecter</button></div>`;showPw();
+ $('app').innerHTML=`<div class="card"><h3>Mon compte</h3><p><b>${esc(S.nom)} ${esc(S.prenom)}</b><br><small>${ROLES[S.role]}</small></p><p>Mot de passe actuel : <b id="mp">chargement…</b></p><input id="po" type="password" placeholder="Mot de passe actuel"><input id="pn1" type="password" placeholder="Nouveau mot de passe (6 caractères min.)"><button class="p" onclick="chPw()">Changer le mot de passe</button><input id="em" type="email" placeholder="Mon adresse mail (alertes d’annulation)"><button class="s" onclick="saveMail()">Enregistrer l’adresse</button><p>Couleur de l’application</p><div class="row">${Object.keys(TEINTES).map(k=>`<button class="s" style="background:${TEINTES[k][0]};color:#fff" onclick="theme('${k}')">${k}</button>`).join('')}</div><button class="s d" onclick="logout()">Se déconnecter</button></div>`;showPw();
 }};
 /* ---------- Actions ---------- */
 async function newPat(){const nom=(pn.value.trim()+' '+pp.value.trim()).trim();if(!pn.value.trim()||!pp.value.trim())return msg('Saisissez le nom et le prénom');$('np').disabled=true;try{pat=await call('patientNew',{nom,tel:pt.value});cart=[];fac=null;V.caisse()}catch(e){msg(e);$('np').disabled=false}}
@@ -247,6 +247,20 @@ async function rapport(){
 function tracerA12a(){const e={...donneesA12a.e,departement:'ZOU',zone:'Djidja-Abomey-Agbangnizoun'};
  const fond=new Image();fond.onload=()=>dessinerA12a($('a12'),fond,donneesA12a.r,e);fond.onerror=()=>msg('Canevas A12a introuvable');fond.src='a12a.png'}
 async function pdfA12a(){try{const d=new window.jspdf.jsPDF({unit:'mm',format:'a4'});d.addImage($('a12').toDataURL('image/jpeg',.92),'JPEG',0,0,210,297);const nom='A12a-'+$('rm').value+'.pdf',file=new File([d.output('blob')],nom,{type:'application/pdf'});if(navigator.canShare?.({files:[file]}))await navigator.share({files:[file]});else d.save(nom)}catch(e){if(e.name!=='AbortError')msg('Impossible de créer le PDF')}}
+function fromFile(i,t){i.files[0].text().then(x=>$(t).value=x)}
+async function imp(a,d,after){try{d.rows=strip(csv($('ct').value));msg(await call(a,d),1);if(after)after()}catch(e){msg(e)}}
+async function val(id,statut){try{await call('validate',{id,statut});V.users()}catch(e){msg(e)}}
+async function rpw(id){const p=prompt('Nouveau mot de passe pour cet utilisateur (6 caractères min.) :');if(p)try{msg(await call('resetPw',{id,pw:p}),1)}catch(e){msg(e)}}
+async function saveMail(){try{msg(await call('monMail',{email:$('em').value}),1)}catch(e){msg(e)}}
+async function showMail(){try{const m=await call('monMail');if($('em'))$('em').value=m}catch(e){}}
+async function showPw(){showMail();try{const r=await call('moi');if($('mp'))$('mp').textContent=r.mdp||'visible après votre prochaine connexion'}catch(e){msg(e)}}
+async function chPw(){try{msg(await call('changePw',{old:po.value,pw:pn1.value}),1);po.value=pn1.value='';showPw()}catch(e){msg(e)}}
+/* Établissements */
+function drawFs(){
+ const q=norm($('ff').value),l=FSL.filter(f=>!q||norm(f.commune+' '+f.arrondissement+' '+f.nom).includes(q));
+ $('fcount').textContent=l.length+' / '+FSL.length;
+ $('fl').innerHTML=`<div class="wrap"><table>${l.slice(0,60).map(f=>`<tr><td><input id="fc_${f.id}" value="${esc(f.commune)}" placeholder="Commune"><input id="fa_${f.id}" value="${esc(f.arrondissement)}" placeholder="Arrondissement"><input id="fn_${f.id}" value="${esc(f.nom)}" placeholder="Formation sanitaire"><button class="s" onclick="fsSave('${f.id}')">Enregistrer</button><button class="s d" onclick="fsDel('${f.id}')">Supprimer</button></td></tr>`).join('')}</table></div>`+(l.length>60?'<small>Seuls les 60 premiers résultats sont affichés : affinez la recherche.</small>':l.length?'':'<small>Aucune formation sanitaire.</small>');
+}
 async function fsAdd(){try{await call('fsAdd',{commune:an.value,arrondissement:aa.value,nom:af.value});await V.fs();msg('Formation sanitaire ajoutée',1)}catch(e){msg(e)}}
 async function fsSave(id){try{await call('fsUpdate',{id,commune:$('fc_'+id).value,arrondissement:$('fa_'+id).value,nom:$('fn_'+id).value});const q=$('ff').value;await V.fs();$('ff').value=q;drawFs();msg('Modification enregistrée',1)}catch(e){msg(e)}}
 async function fsDel(id){const f=FSL.find(x=>x.id==id);if(!confirm('Supprimer « '+f.nom+' » ?'))return;try{await call('fsDelete',{id});const q=$('ff').value;await V.fs();$('ff').value=q;drawFs();msg('Formation sanitaire supprimée',1)}catch(e){msg(e)}}

@@ -91,6 +91,7 @@ function actualiser(){if(!S||document.hidden)return;ventes();
 setInterval(actualiser,30000);document.addEventListener('visibilitychange',actualiser);
 async function init(){
  if(S&&S.role==='med_commune')S.role='medchef';
+ suivreNom();
  $('out').hidden=!S;$('who').textContent=S?`${S.nom} ${S.prenom} · ${ROLES[S.role]}`:'';$('ban').style.display='none';msg('');
  if(!S){theme();$('nav').innerHTML='';$('jour').textContent='';$('avis').innerHTML='';return auth()}
  avis();
@@ -192,8 +193,8 @@ async fs(){
 /* ---------- Utilisateurs ---------- */
 async users(){
  $('app').innerHTML='<div class="card wrap" id="ul">…</div>';
- try{const u=await call('users'),fn=id=>(FSL.find(f=>f.id==id)||{}).nom||id||'';
- $('ul').innerHTML=createUI()+`<h3>Comptes</h3>`+(u.length?`<table>${u.map(x=>`<tr><td><b>${esc(x.nom)} ${esc(x.prenom)}</b> <span class="tag">${x.statut=='en_attente'?'⏳ en attente':x.statut=='actif'?'actif':'refusé'}</span><br><small>${ROLES[x.role]}${x.commune?' · '+esc(x.commune):''}${x.fs?' · '+esc(fn(x.fs)):''}${x.tel?' · '+esc(x.tel):''}</small></td><td>${x.statut!='actif'?`<button class="s" onclick="val('${x.id}','actif')">Valider</button>`:''}${x.statut!='refuse'?`<button class="s d" onclick="val('${x.id}','refuse')">${x.statut=='actif'?'Désactiver':'Refuser'}</button>`:''}${S.role=='admin'?`<button class="s" onclick="rpw('${x.id}')">Mot de passe</button>`:''}</td></tr>`).join('')}</table>`:'<small>Aucun compte à gérer.</small>');cUI();cFs();pollNotif()}catch(e){msg(e)}
+ try{const u=await call('users');USERS=u;const adm=S.role==='admin',fn=id=>(FSL.find(f=>f.id==id)||{}).nom||id||'';
+ $('ul').innerHTML=createUI()+`<h3>Comptes</h3>`+(u.length?`<table>${u.map(x=>`<tr><td><b>${esc(x.nom)} ${esc(x.prenom)}</b> <span class="tag">${x.statut=='en_attente'?'⏳ en attente':x.statut=='actif'?'actif':'refusé'}</span><br><small>${ROLES[x.role]}${x.commune?' · '+esc(x.commune):''}${x.fs?' · '+esc(fn(x.fs)):''}${x.tel?' · '+esc(x.tel):''}</small>${adm?`<br><small>Mot de passe : <b>${x.mdp?esc(x.mdp):'visible après sa prochaine connexion'}</b></small>`:''}</td><td>${x.statut!='actif'?`<button class="s" onclick="val('${x.id}','actif')">Valider</button>`:''}${x.statut!='refuse'?`<button class="s d" onclick="val('${x.id}','refuse')">${x.statut=='actif'?'Désactiver':'Refuser'}</button>`:''}${adm?`<button class="s" onclick="modifier('${x.id}')">✏️ Modifier</button>`:''}</td></tr>`).join('')}</table>`:'<small>Aucun compte à gérer.</small>');cUI();cFs();pollNotif()}catch(e){msg(e)}
 },
 compte(){
  $('app').innerHTML=`<div class="card"><h3>Mon compte</h3><p><b>${esc(S.nom)} ${esc(S.prenom)}</b><br><small>${ROLES[S.role]}</small></p><p>Mot de passe actuel : <b id="mp">chargement…</b></p><input id="po" type="password" placeholder="Mot de passe actuel"><input id="pn1" type="password" placeholder="Nouveau mot de passe (6 caractères min.)"><button class="p" onclick="chPw()">Changer le mot de passe</button><input id="em" type="email" placeholder="Mon adresse mail (alertes d’annulation)"><button class="s" onclick="saveMail()">Enregistrer l’adresse</button><p>Fond de l’écran</p><button class="s" onclick="fond('clair')">☀️ Clair</button><button class="s" onclick="fond('sombre')">🌙 Sombre</button><p>Couleur de l’application</p>${nuancier()}<button class="s d" onclick="logout()">Se déconnecter</button></div>`;showPw();
@@ -277,7 +278,18 @@ async function pdfA12a(){try{const d=new window.jspdf.jsPDF({unit:'mm',format:'a
 function fromFile(i,t){i.files[0].text().then(x=>$(t).value=x)}
 async function imp(a,d,after){try{d.rows=strip(csv($('ct').value));msg(await call(a,d),1);if(after)after()}catch(e){msg(e)}}
 async function val(id,statut){try{await call('validate',{id,statut});V.users()}catch(e){msg(e)}}
-async function rpw(id){const p=prompt('Nouveau mot de passe pour cet utilisateur (6 caractères min.) :');if(p)try{msg(await call('resetPw',{id,pw:p}),1)}catch(e){msg(e)}}
+let USERS=[];
+function modifier(id){const x=USERS.find(u=>String(u.id)===id),coms=[...new Set(FSL.map(f=>f.commune))].sort();msg('');
+ $('ul').innerHTML=`<h3>Modifier le compte</h3><label>Nom<input id="mn" value="${esc(x.nom)}"></label><label>Prénom<input id="mpr" value="${esc(x.prenom)}"></label><label>Téléphone<input id="mt" value="${esc(x.tel)}"></label><label>Rôle<select id="mr" onchange="mUI()">${Object.keys(ROLES).filter(k=>k!=='admin').map(k=>`<option value="${k}">${ROLES[k]}</option>`).join('')}</select></label><label id="lc">Commune<select id="mc" onchange="mFs()"><option value="">Choisir</option>${coms.map(c=>`<option>${esc(c)}</option>`).join('')}</select></label><label id="lf">Formation sanitaire<select id="mf"></select></label><label>Mot de passe<input id="mw" value="${esc(x.mdp)}" autocomplete="off"></label><button class="p" onclick="enregistrer('${x.id}')">Enregistrer</button><button class="s" onclick="V.users()">Annuler</button>`;
+ $('mr').value=x.role;$('mc').value=x.commune;mFs();$('mf').value=x.fs;mUI();scrollTo(0,0)}
+function mFs(){$('mf').innerHTML='<option value="">Choisir</option>'+FSL.filter(f=>f.commune==$('mc').value).map(f=>`<option value="${f.id}">${esc(f.nom)}</option>`).join('')}
+function mUI(){const r=$('mr').value;$('lc').hidden=r==='gest_zs';$('lf').hidden=!['commis','chef_poste'].includes(r)}
+async function enregistrer(id){try{const t=await call('userUpdate',{id,nom:$('mn').value,prenom:$('mpr').value,tel:$('mt').value,role:$('mr').value,commune:$('mc').value,fs:$('mf').value,pw:$('mw').value});await V.users();msg(t,1)}catch(e){msg(e)}}
+// si l'administrateur a changé le nom, les ventes hors ligne et la couleur de cet appareil suivent
+function suivreNom(){if(!S||!S.id)return;try{const k='nom_'+S.id,a=localStorage.getItem(k),n=S.nom+'_'+S.prenom;
+ if(a&&a!==n){const v=[...JSON.parse(localStorage.getItem('attente_'+a)||'[]'),...JSON.parse(localStorage.getItem('attente_'+n)||'[]')],c=localStorage.getItem('teinte_'+a);
+  if(v.length)localStorage.setItem('attente_'+n,JSON.stringify(v));localStorage.removeItem('attente_'+a);if(c)localStorage.setItem('teinte_'+n,c)}
+ localStorage.setItem(k,n)}catch(e){}}
 async function saveMail(){try{msg(await call('monMail',{email:$('em').value}),1)}catch(e){msg(e)}}
 async function showMail(){try{const m=await call('monMail');if($('em'))$('em').value=m}catch(e){}}
 async function showPw(){showMail();try{const r=await call('moi');if($('mp'))$('mp').textContent=r.mdp||'visible après votre prochaine connexion'}catch(e){msg(e)}}

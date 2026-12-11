@@ -11,8 +11,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="icon" type="image/png" href="favicon.png">
 <style>
-:root{--g:#0b6e4f;--g2:#e7f4ee;--b:#d5dbd8;--t:#17211c;--bg:#f6f8f7;--c:#fff;--r:#b3261e}
-@media(prefers-color-scheme:dark){:root{--g:#37b88d;--g2:#173528;--b:#34403a;--t:#e8efeb;--bg:#101614;--c:#18211d;--r:#ff8a80}}
+:root{color-scheme:only light;--g:#0b6e4f;--g2:#e7f4ee;--b:#d5dbd8;--t:#17211c;--bg:#f6f8f7;--c:#fff;--r:#b3261e}
+@media screen{:root[data-fond=sombre]{color-scheme:dark;--g:#37b88d;--g2:#173528;--b:#34403a;--t:#e8efeb;--bg:#101614;--c:#18211d;--r:#ff8a80}}
 *{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;color:var(--t);background:var(--bg);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
 header{background:var(--g);color:#fff;padding:10px 14px;display:flex;align-items:center;gap:10px}header b{flex:1}header small{opacity:.85}header button{background:#ffffff33;color:#fff;border:0;padding:6px 10px;border-radius:8px}
 nav{display:flex;overflow-x:auto;background:var(--c);border-bottom:1px solid var(--b)}nav button{flex:none;border:0;background:none;color:var(--t);padding:12px 14px;border-bottom:3px solid transparent}nav button.on{border-color:var(--g);color:var(--g);font-weight:600}
@@ -81,7 +81,10 @@ function nuancier(){const T=[0,20,40,90,145,175,205,225,265,325],cases=[...[.2,.
 function lisible(hex,sombre){let c=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));const lum=()=>c.reduce((s,v,i)=>{v/=255;v=v<=.03928?v/12.92:((v+.055)/1.055)**2.4;return s+v*[.2126,.7152,.0722][i]},0);
  for(let n=0;n<40&&(sombre?lum()<.3:lum()>.18);n++)c=c.map(v=>sombre?v+(255-v)*.08:v*.92);return'#'+c.map(v=>Math.round(v).toString(16).padStart(2,'0')).join('')}
 function theme(k){const cle='teinte_'+(S?S.nom+'_'+S.prenom:'');try{if(k)localStorage.setItem(cle,k);else k=localStorage.getItem(cle)}catch(e){}const s=document.documentElement.style,h=TEINTES[k]||k;
- if(!/^#[0-9a-f]{6}$/i.test(h||'')){s.removeProperty('--g');s.removeProperty('--g2');return}const c=lisible(h,matchMedia('(prefers-color-scheme:dark)').matches);s.setProperty('--g',c);s.setProperty('--g2',c+'22')}
+ if(!/^#[0-9a-f]{6}$/i.test(h||'')){s.removeProperty('--g');s.removeProperty('--g2');return}const c=lisible(h,document.documentElement.dataset.fond==='sombre');s.setProperty('--g',c);s.setProperty('--g2',c+'22')}
+// fond clair par défaut, quel que soit le réglage du téléphone ; choix mémorisé sur l’appareil
+function fond(f){try{if(f)localStorage.setItem('fond',f);else f=localStorage.getItem('fond')}catch(e){}document.documentElement.dataset.fond=f==='sombre'?'sombre':'clair';theme()}
+fond();
 async function ventes(){if(!S)return;try{const v=await call('jour');if(S)$('jour').textContent='Ventes du jour : '+fm(v)+' F'}catch(e){}}
 function actualiser(){if(!S||document.hidden)return;ventes();
  if($('an'))V.dash2();else if($('fd')&&!document.querySelector('#fl details[open]'))listeFactures();else if($('a12'))rapport()}
@@ -91,7 +94,7 @@ async function init(){
  $('out').hidden=!S;$('who').textContent=S?`${S.nom} ${S.prenom} · ${ROLES[S.role]}`:'';$('ban').style.display='none';msg('');
  if(!S){theme();$('nav').innerHTML='';$('jour').textContent='';$('avis').innerHTML='';return auth()}
  avis();
- const t=TABS[S.role].filter(x=>x!=='compte');if(['chef_poste','gest_commune','medchef','gest_zs'].includes(S.role))t.push('factures');if(t.includes('dash'))t.sort((a,b)=>(b==='dash')-(a==='dash'));theme();$('nav').innerHTML=t.map(x=>`<button id="t_${x}" onclick="go('${x}')"><i>${ICO[x]}</i>${LBL[x]}</button>`).join('');ventes();
+ const t=TABS[S.role].filter(x=>x!=='compte');if(['chef_poste','gest_commune','medchef','gest_zs'].includes(S.role))t.push('factures');if(t.includes('dash'))t.sort((a,b)=>(b==='dash')-(a==='dash'));theme();$('nav').innerHTML=t.map(x=>`<button id="t_${x}" onclick="go('${x}')"><i>${ICO[x]}</i><span>${LBL[x]}</span></button>`).join('');ventes();
  try{FSL=await call('myFs')}catch(e){}
  go(t[0]);pollNotif();
 }
@@ -100,7 +103,7 @@ async function pollNotif(){
  if(!S||S.role==='commis')return;
  try{const n=(await call('notif')).pending,b=$('ban'),t=$('t_users');
   if(n>attente)bip();attente=n;b.style.display=n?'block':'none';b.innerHTML=`🔔 ${n} compte(s) en attente de validation – <a href="#" onclick="go('users');return false">Examiner</a> <button class="s" onclick="muet()">${localStorage.getItem('muet')?'🔇':'🔊'}</button>`;
-  if(t)t.textContent=LBL.users+(n?` (${n})`:'')}catch(e){}
+  if(t)t.querySelector('span').textContent=LBL.users+(n?` (${n})`:'')}catch(e){}
 }
 setInterval(pollNotif,30000);
 let attente=0,son=null;document.addEventListener('click',()=>{try{son=son||new AudioContext();son.resume()}catch(e){}});
@@ -193,7 +196,7 @@ async users(){
  $('ul').innerHTML=createUI()+`<h3>Comptes</h3>`+(u.length?`<table>${u.map(x=>`<tr><td><b>${esc(x.nom)} ${esc(x.prenom)}</b> <span class="tag">${x.statut=='en_attente'?'⏳ en attente':x.statut=='actif'?'actif':'refusé'}</span><br><small>${ROLES[x.role]}${x.commune?' · '+esc(x.commune):''}${x.fs?' · '+esc(fn(x.fs)):''}${x.tel?' · '+esc(x.tel):''}</small></td><td>${x.statut!='actif'?`<button class="s" onclick="val('${x.id}','actif')">Valider</button>`:''}${x.statut!='refuse'?`<button class="s d" onclick="val('${x.id}','refuse')">${x.statut=='actif'?'Désactiver':'Refuser'}</button>`:''}${S.role=='admin'?`<button class="s" onclick="rpw('${x.id}')">Mot de passe</button>`:''}</td></tr>`).join('')}</table>`:'<small>Aucun compte à gérer.</small>');cUI();cFs();pollNotif()}catch(e){msg(e)}
 },
 compte(){
- $('app').innerHTML=`<div class="card"><h3>Mon compte</h3><p><b>${esc(S.nom)} ${esc(S.prenom)}</b><br><small>${ROLES[S.role]}</small></p><p>Mot de passe actuel : <b id="mp">chargement…</b></p><input id="po" type="password" placeholder="Mot de passe actuel"><input id="pn1" type="password" placeholder="Nouveau mot de passe (6 caractères min.)"><button class="p" onclick="chPw()">Changer le mot de passe</button><input id="em" type="email" placeholder="Mon adresse mail (alertes d’annulation)"><button class="s" onclick="saveMail()">Enregistrer l’adresse</button><p>Couleur de l’application</p>${nuancier()}<button class="s d" onclick="logout()">Se déconnecter</button></div>`;showPw();
+ $('app').innerHTML=`<div class="card"><h3>Mon compte</h3><p><b>${esc(S.nom)} ${esc(S.prenom)}</b><br><small>${ROLES[S.role]}</small></p><p>Mot de passe actuel : <b id="mp">chargement…</b></p><input id="po" type="password" placeholder="Mot de passe actuel"><input id="pn1" type="password" placeholder="Nouveau mot de passe (6 caractères min.)"><button class="p" onclick="chPw()">Changer le mot de passe</button><input id="em" type="email" placeholder="Mon adresse mail (alertes d’annulation)"><button class="s" onclick="saveMail()">Enregistrer l’adresse</button><p>Fond de l’écran</p><button class="s" onclick="fond('clair')">☀️ Clair</button><button class="s" onclick="fond('sombre')">🌙 Sombre</button><p>Couleur de l’application</p>${nuancier()}<button class="s d" onclick="logout()">Se déconnecter</button></div>`;showPw();
 }};
 /* ---------- Actions ---------- */
 let catT=0;

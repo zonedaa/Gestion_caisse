@@ -30,6 +30,9 @@ nav button.on{border-left-color:var(--g);background:var(--g2)}nav:empty{display:
 #jour{padding:8px 12px;background:var(--g2);color:var(--g);font-weight:600}#jour:empty{display:none}
 .prod{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--b);background:none;color:var(--t);padding:10px;touch-action:manipulation}.prod.on{background:var(--g2);font-weight:600}
 #cs{max-height:230px;overflow-y:auto;border:1px solid var(--b);border-radius:8px}
+[hidden]{display:none!important}.auth{max-width:360px;margin:24px auto;text-align:center;border-radius:36px;padding:24px;box-shadow:0 8px 28px #0002}.auth input,.auth select,.auth .p{width:100%;display:block;margin:10px 0;border-radius:30px;padding:13px 18px}
+.rond{width:104px;height:104px;border-radius:50%;margin:0 auto;border:4px solid var(--g);display:grid;place-items:center;background:#fff}.rond img{width:68px}.lien{border:0;background:none;color:var(--g);text-decoration:underline;padding:10px}.grise{opacity:.55;filter:grayscale(1);background:#8882}
+button.rouge{background:#b3261e;border-color:#b3261e;color:#fff}.service{border:2px solid var(--g)}.service select{width:100%;font-size:17px;padding:12px}
 </style>
 </head>
 <body>
@@ -37,7 +40,7 @@ nav button.on{border-left-color:var(--g);background:var(--g2)}nav:empty{display:
 <img src="logo.png" alt="ComptaFS" style="height:38px;width:38px;object-fit:contain;background:#fff;border-radius:8px;padding:2px">
 <div style="flex:1"><b>ComptaFS</b><br><small id="who"></small></div><button id="out" hidden onclick="go('compte')" aria-label="Mon compte"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><circle cx="12" cy="8" r="4.5"/><path d="M3 22c0-5 4-8 9-8s9 3 9 8z"/></svg></button></header>
 <div id="inst" style="background:var(--g2);padding:10px 14px;display:none;align-items:center;gap:10px"><span style="flex:1">Installer ComptaFS sur cet appareil</span><button class="s" onclick="installApp()">Installer</button><button class="s" onclick="this.parentNode.style.display='none'">✕</button></div>
-<div id="shell"><nav id="nav"></nav><div id="contenu"><div id="jour"></div><div id="ban"></div><main><p id="msg"></p><div id="app"></div></main></div></div>
+<div id="shell"><nav id="nav"></nav><div id="contenu"><div id="jour"></div><div id="ban"></div><div id="avis"></div><main><p id="msg"></p><div id="app"></div></main></div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="facture.js"></script>
 <script src="a12a.js"></script>
@@ -76,8 +79,9 @@ setInterval(()=>{if(!document.hidden){ventes();if($('an'))suivi()}},30000);
 async function init(){
  if(S&&S.role==='med_commune')S.role='medchef';
  $('out').hidden=!S;$('who').textContent=S?`${S.nom} ${S.prenom} · ${ROLES[S.role]}`:'';$('ban').style.display='none';msg('');
- if(!S){theme();$('nav').innerHTML='';$('jour').textContent='';return auth()}
- const t=TABS[S.role].filter(x=>x!=='compte');if(['gest_commune','medchef','gest_zs'].includes(S.role))t.push('factures');if(t.includes('dash'))t.sort((a,b)=>(b==='dash')-(a==='dash'));theme();$('nav').innerHTML=t.map(x=>`<button id="t_${x}" onclick="go('${x}')"><i>${ICO[x]}</i>${LBL[x]}</button>`).join('');ventes();
+ if(!S){theme();$('nav').innerHTML='';$('jour').textContent='';$('avis').innerHTML='';return auth()}
+ avis();
+ const t=TABS[S.role].filter(x=>x!=='compte');if(['chef_poste','gest_commune','medchef','gest_zs'].includes(S.role))t.push('factures');if(t.includes('dash'))t.sort((a,b)=>(b==='dash')-(a==='dash'));theme();$('nav').innerHTML=t.map(x=>`<button id="t_${x}" onclick="go('${x}')"><i>${ICO[x]}</i>${LBL[x]}</button>`).join('');ventes();
  try{FSL=await call('myFs')}catch(e){}
  go(t[0]);pollNotif();
 }
@@ -85,14 +89,20 @@ function go(t){msg('');document.querySelectorAll('nav button').forEach(b=>b.clas
 async function pollNotif(){
  if(!S||S.role==='commis')return;
  try{const n=(await call('notif')).pending,b=$('ban'),t=$('t_users');
-  b.style.display=n?'block':'none';b.innerHTML=`🔔 ${n} compte(s) en attente de validation – <a href="#" onclick="go('users');return false">Examiner</a>`;
+  if(n>attente)bip();attente=n;b.style.display=n?'block':'none';b.innerHTML=`🔔 ${n} compte(s) en attente de validation – <a href="#" onclick="go('users');return false">Examiner</a> <button class="s" onclick="muet()">${localStorage.getItem('muet')?'🔇':'🔊'}</button>`;
   if(t)t.textContent=LBL.users+(n?` (${n})`:'')}catch(e){}
 }
-setInterval(pollNotif,60000);
+setInterval(pollNotif,30000);
+let attente=0,son=null;document.addEventListener('click',()=>{try{son=son||new AudioContext();son.resume()}catch(e){}});
+function bip(){try{if(!son||localStorage.getItem('muet'))return;const o=son.createOscillator(),v=son.createGain();v.gain.value=.2;o.frequency.value=880;o.connect(v).connect(son.destination);o.start();o.stop(son.currentTime+.5)}catch(e){}}
+function muet(){try{localStorage.getItem('muet')?localStorage.removeItem('muet'):localStorage.setItem('muet','1')}catch(e){}pollNotif()}
+async function avis(){if(!S)return;try{const l=await call('avis');if($('avis'))$('avis').innerHTML=l.map(a=>`<p class="err">⚠ Facture ${esc(a.numero)} annulée le ${esc(a.le)} par ${esc(a.par)} : ${esc(a.motif)}</p>`).join('')}catch(e){}}
+setInterval(avis,30000);
 /* ---------- Authentification ---------- */
+function vue(inscription){$('a1').hidden=inscription;$('a2').hidden=!inscription;msg('')}
 async function auth(){
- $('app').innerHTML=`<div class="card"><h3>Connexion</h3><input id="ln" placeholder="Nom" autocomplete="family-name"><input id="lpn" placeholder="Prénom" autocomplete="given-name"><input id="lp" type="password" placeholder="Mot de passe" autocomplete="current-password"><button class="p" onclick="login()">Se connecter</button><small id="srv">Vérification du serveur…</small></div>
- <div class="card"><h3>Créer un compte</h3><div class="row"><input id="rn" placeholder="Nom"><input id="rpn" placeholder="Prénom"></div><input id="rt" type="tel" placeholder="Téléphone">
+ $('app').innerHTML=`<div class="card auth" id="a1"><div class="rond"><img src="icon-192.png" alt="ComptaFS"></div><h3>Connexion</h3><input id="ln" placeholder="Nom" autocomplete="family-name"><input id="lpn" placeholder="Prénom" autocomplete="given-name"><input id="lp" type="password" placeholder="Mot de passe" autocomplete="current-password"><button class="p" onclick="login()">Se connecter</button><small id="srv">Vérification du serveur…</small><button class="lien" onclick="vue(true)">Créer un compte</button></div>
+ <div class="card auth" id="a2" hidden><button class="lien" onclick="vue(false)">← Retour à la connexion</button><h3>Créer un compte</h3><div class="row"><input id="rn" placeholder="Nom"><input id="rpn" placeholder="Prénom"></div><input id="rt" type="tel" placeholder="Téléphone">
  <select id="rr" onchange="regUI()">${Object.entries(ROLES).filter(([k])=>k!='admin').map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select>
  <select id="rc" onchange="regFs()"><option value="">Commune</option></select><select id="rf"><option value="">Formation sanitaire</option></select>
  <input id="rp" type="password" placeholder="Mot de passe (6 caractères min.)"><input id="rp2" type="password" placeholder="Confirmer le mot de passe"><button class="p" onclick="reg()">Créer le compte</button><small>Votre compte sera actif après validation par votre autorité directe.</small></div>`;
@@ -111,15 +121,16 @@ const csv=t=>t.split(/\r?\n/).filter(l=>l.trim()).map(l=>l.split(l.includes('\t'
 const strip=r=>r.length&&/^(commune|code)$/i.test(String(r[0][0]))?r.slice(1):r;
 const histBox=code=>`<details><summary>📋 Historique du patient</summary><div class="row"><label>Du <input id="hd" type="date"></label><label>Au <input id="ha" type="date"></label></div><button class="s" onclick="histo('${esc(code)}')">Afficher les actes</button><div id="hl"></div></details>`;
 const V={
-async factures(){$('app').innerHTML=`<div class="card"><h3>Factures</h3><input id="fd" type="date" value="${new Date().toLocaleDateString('en-CA')}" onchange="listeFactures()"><div id="fl"></div></div><div class="card"><h3>Rapport d’annulation</h3><input id="am" type="month" value="${new Date().toLocaleDateString('en-CA').slice(0,7)}"><button class="p" onclick="rapportAnnul()">PDF du rapport</button></div>`;listeFactures()},
+async factures(){$('app').innerHTML=`<div class="card"><h3>Factures</h3><input id="fd" type="date" value="${new Date().toLocaleDateString('en-CA')}" onchange="listeFactures()"><div id="fl"></div></div>${S.role==='chef_poste'?'':`<div class="card"><h3>Rapport d’annulation</h3><input id="am" type="month" value="${new Date().toLocaleDateString('en-CA').slice(0,7)}"><button class="p" onclick="rapportAnnul()">PDF du rapport</button></div>`}`;listeFactures()},
 patients(){$('app').innerHTML=`<div class="card"><h3>Dossier patient</h3><input id="dq" placeholder="Nom, ou code complet si autre centre" oninput="chercherDossier()"><div id="dr"></div><div id="dossier"></div></div>`},
 /* ---------- Caisse ---------- */
 async caisse(){
  try{cat=await call('catList')}catch(e){cat=[]}
  if(!pat){$('app').innerHTML=`<div class="card"><h3>1. Patient</h3><input id="pn" placeholder="Nom"><input id="pp" placeholder="Prénom"><input id="pt" type="tel" placeholder="Téléphone"><button class="p" id="np" onclick="newPat()">Enregistrer le patient</button></div>
   <div class="card"><h3>Patient déjà enregistré</h3><input id="pq" placeholder="Nom, ou code complet si autre centre" oninput="findPat()"><div id="pr"></div></div>`;return}
- sel=null;$('app').innerHTML=`<div class="card"><b>${esc(pat.nom)}</b><br>${esc(pat.code)}<br><button class="s d" id="pa" onclick="annulerPatient()">Annuler ce patient</button><button class="p" id="ps" hidden onclick="autrePatient()">Nouveau patient</button></div>
- <div class="card"><h3>2. Prestations</h3>${cat.length?'':'<p class="err">Le catalogue des prix de votre commune est vide : demandez au gestionnaire de l’importer.</p>'}<label>Service demandeur<select id="svc"><option value="">— Choisir —</option><option>Dispensaire</option><option>Maternité</option><option>Laboratoire</option><option>Vente directe (sans consultation)</option></select></label><input id="cf" placeholder="Rechercher un produit ou un acte" oninput="catFilter()"><div id="cs"></div><small>Double-clic sur un produit, ou sélection puis bouton.</small><br><button class="s" onclick="addLine()">Ajouter au panier</button><div id="cart"></div><div id="fac"></div></div>`;
+ sel=null;$('app').innerHTML=`<div class="card"><b>${esc(pat.nom)}</b><br>${esc(pat.code)}<br><button class="s rouge" id="pa" onclick="annulerPatient()">Annuler ce patient</button><button class="p" id="ps" hidden onclick="autrePatient()">Nouveau patient</button></div>
+ <div class="card service"><h3>2. Service demandeur</h3><label><select id="svc"><option value="">— Choisir —</option><option>Dispensaire</option><option>Maternité</option><option>Laboratoire</option><option>Vente directe (sans consultation)</option></select></label></div>
+ <div class="card"><h3>3. Prestations</h3>${cat.length?'':'<p class="err">Le catalogue des prix de votre commune est vide : demandez au gestionnaire de l’importer.</p>'}<input id="cf" placeholder="Rechercher un produit ou un acte" oninput="catFilter()"><div id="cs"></div><small>Double-clic sur un produit, ou sélection puis bouton.</small><br><button class="s" onclick="addLine()">Ajouter au panier</button><div id="cart"></div><div id="fac"></div></div>`;
  showFac();catFilter();drawCart();if(fac){$('pa').hidden=true;$('ps').hidden=false}
 },
 tresor(){
@@ -128,7 +139,7 @@ tresor(){
  <div class="card"><h3>Soldes initiaux (une seule fois)</h3><input id="sm" type="month" value="${mois0()}"><div class="row"><input id="s1" type="number" placeholder="Banque Médicaments"><input id="s2" type="number" placeholder="Banque Fonctionnement"></div><div class="row"><input id="s3" type="number" placeholder="Banque Amortissement"><input id="s4" type="number" placeholder="Caisse"></div><button class="p" onclick="post('soldeInit',{mois:sm.value,med:s1.value,fonct:s2.value,amort:s3.value,caisse:s4.value},'Les soldes initiaux ne seront plus modifiables. Confirmer ?')">Enregistrer</button></div>`;
 },
 rapport(){
- $('app').innerHTML=`<div class="card np"><select id="rf2">${FSL.length>1?'<option value="all">Toutes mes formations (cumul)</option>':''}${FSL.map(f=>`<option value="${f.id}">${esc(f.nom)} – ${esc(f.commune)}</option>`).join('')}</select><input id="rm" type="month" value="${mois0()}"><button class="p" onclick="rapport()">Générer le rapport</button></div><div id="rep"></div>`;if(FSL.length)rapport();
+ $('app').innerHTML=`<div class="card np"><label>Formation sanitaire<select id="rf2">${FSL.map(f=>`<option value="${f.id}">${esc(f.nom)} – ${esc(f.commune)}</option>`).join('')}</select></label><input id="rm" type="month" value="${mois0()}"><button class="p" onclick="rapport()">Générer le rapport</button></div><div id="rep"></div>`;if(FSL.length)rapport();
 },
 dash(){
  $('app').innerHTML=`<div class="card np"><input id="dmo" type="month" value="${mois0()}" onchange="V.dash2()"></div><div id="an"><div class="card"><h3 id="at">Recettes et dépenses</h3><select id="sfs" onchange="suivi()">${FSL.length>1?'<option value="all">Toutes mes formations</option>':''}${FSL.map(f=>`<option value="${f.id}">${esc(f.nom)}</option>`).join('')}</select><canvas id="gr" width="720" height="360" style="width:100%;background:#fff;border-radius:8px"></canvas><button class="p" onclick="excelTB()">⬇️ Exporter en Excel</button></div><div id="pj"></div></div><div id="dd"></div>`;V.dash2();
@@ -140,7 +151,7 @@ async dash2(){
 },
 /* ---------- Catalogue des prix ---------- */
 async cat(){
- const multi=['admin','gest_zs'].includes(S.role),canImp=['gest_zs','gest_commune'].includes(S.role);
+ const multi=['admin','gest_zs'].includes(S.role),canImp=['gest_zs','gest_commune','medchef'].includes(S.role);
  try{FSL=await call('myFs')}catch(e){}
  const coms=[...new Set(FSL.map(f=>f.commune))].sort();
  $('app').innerHTML=(canImp?`<div class="card"><h3>Importer / actualiser le catalogue des prix</h3>
@@ -151,6 +162,7 @@ async cat(){
  <button class="s" onclick="canevas()">⬇ Télécharger le canevas (catalogue actuel)</button><button class="p" onclick="impCat()">Importer</button></div>`:`<div class="card"><small>Seuls les gestionnaires (commune ou zone sanitaire) peuvent importer un nouveau catalogue. Il s’applique ensuite à tous.</small></div>`)+`
  <div class="card"><h3>Catalogue en vigueur</h3><input id="cq" placeholder="Rechercher…" oninput="drawCat()"><div id="cl"><small>${multi?'Choisissez une commune.':''}</small></div></div>`;
  if(!multi)showCat();
+ $('app').insertAdjacentHTML('beforeend','<div class="card"><h3>Historique des modifications</h3><button class="s" onclick="histoCat()">Afficher</button><div id="hc"></div></div>');
 },
 /* ---------- Établissements ---------- */
 async fs(){
@@ -181,7 +193,10 @@ async function rapportAnnul(){try{const l=await call('annulations',{mois:am.valu
  ligne('RAPPORT D’ANNULATION – '+am.value.split('-').reverse().join('/'),true);ligne(l.length+' annulation(s), montant total : '+n(l.reduce((s,a)=>s+a.total,0))+' F',true);
  for(const a of l){y+=4;ligne('Facture '+a.numero+' – '+n(a.total)+' F',true);ligne('Centre : '+a.centre+(a.service?' – Service : '+a.service:''));ligne('Vente du '+a.vendu+' par '+a.caissier);ligne('Patient : '+a.nom+' ('+a.patient+')');a.lignes.forEach(x=>ligne('  • '+x.libelle+' : '+x.qte+' × '+n(x.pu)+' = '+n(x.montant)+' F'));ligne('Annulée le '+a.le+' par '+a.par);ligne('Raison : '+a.motif)}
  d.save('annulations-'+am.value+'.pdf')}catch(e){msg(e)}}
-async function listeFactures(){try{const l=await call('factures',{date:fd.value});$('fl').innerHTML=l.length?l.map(f=>`<div class="card"><b>${esc(f.numero)}</b> – ${fm(f.total)} F<br><small>${esc(f.centre)} · ${esc(f.patient)} · ${esc(f.caissier)}</small><br>${f.annulee?'<span class="err">Annulée</span>':`<button class="s d" onclick="annulerFacture('${esc(f.numero)}')">Annuler</button>`}</div>`).join(''):'<small>Aucune facture à cette date.</small>'}catch(e){msg(e)}}
+let FAC=[];
+async function listeFactures(){try{FAC=await call('factures',{date:fd.value});const peut=S.role!=='chef_poste';$('fl').innerHTML=FAC.length?FAC.map((f,i)=>`<div class="card${f.annulee?' grise':''}"><b>${esc(f.numero)}</b> – ${fm(f.total)} F ${f.annulee?'<b>ANNULÉE</b>':''}<br><small>${esc(f.centre)} · ${esc(f.patientNom)} · ${esc(f.caissier)}</small>
+ <details><summary>Détail</summary><small>${esc(f.date)} · ${esc(f.service)} · ${esc(f.patientCode)}</small>${f.lignes.map(l=>`<div>${esc(l.libelle)} : ${l.qte} × ${fm(l.pu)} = ${fm(l.qte*l.pu)} F</div>`).join('')}${f.annulee?`<p>Annulée ${esc(f.annulee)}</p>`:''}</details>
+ <button class="s" onclick="fac=FAC[${i}];imprimer()">⬇️ Télécharger</button>${peut&&!f.annulee?` <button class="s d" onclick="annulerFacture('${esc(f.numero)}')">Annuler</button>`:''}</div>`).join(''):'<small>Aucune facture à cette date.</small>'}catch(e){msg(e)}}
 async function annulerFacture(numero){const motif=prompt('Annuler la facture '+numero+' ? Indiquez le motif :');if(!motif)return;try{msg(await call('annuler',{numero,motif}),1);listeFactures();ventes()}catch(e){msg(e)}}
 let donneesTB=null;
 async function suivi(){try{const mois=$('dmo').value,d=await call('suivi',{mois,fs:$('sfs').value});if(!$('gr'))return;donneesTB={d,mois,titre:'ComptaFS – '+($('sfs').selectedOptions[0]?.textContent||'')+' – '+mois.slice(0,4)};
@@ -208,7 +223,7 @@ function showFac(){const e=$('fac');if(e)e.innerHTML=fac&&fac.caissier===S.nom+'
 async function imprimer(){try{const d=facturePDF(fac),nom='facture-'+fac.numero+'.pdf',file=new File([d.output('blob')],nom,{type:'application/pdf'});if(navigator.canShare?.({files:[file]}))await navigator.share({files:[file]});else d.save(nom)}catch(e){if(e.name!=='AbortError')msg('Impossible de créer la facture')}}
 function valider(){if(!pat)return msg('Sélectionnez ou créez un patient');if(!cart.length)return msg('Ajoutez au moins une prestation');const service=$('svc').value;if(!service)return msg('Choisissez le service demandeur');
  const du=cart.reduce((s,l)=>s+cat.find(x=>x.id==l.id).prix*l.qte,0),d=document.createElement('dialog');d.className='card';d.style.width='min(90vw,360px)';
- d.innerHTML=`<h3>Encaissement</h3><p>À payer : <b>${fm(du)} F</b></p><input id="recu" type="number" inputmode="numeric" min="0" placeholder="Montant remis par le patient"><p id="rel">Reliquat : —</p><p class="err" id="de"></p><p><small>Après validation, le lot ne pourra plus être modifié.</small></p><button class="p" id="ok">Valider</button> <button class="s" id="non">Annuler</button>`;
+ d.innerHTML=`<h3>Encaissement</h3><p>À payer : <b>${fm(du)} F</b></p><input id="recu" type="number" inputmode="numeric" min="0" placeholder="Montant remis par le patient"><p id="rel">Reliquat : —</p><p class="err" id="de"></p><p><small>Après validation, le lot ne pourra plus être modifié.</small></p><button class="p" id="ok">Valider</button> <button class="s rouge" id="non">Annuler</button>`;
  document.body.appendChild(d);d.showModal();d.onclose=()=>d.remove();
  const q=s=>d.querySelector(s),recu=()=>+q('#recu').value||0;
  q('#recu').oninput=()=>{const r=recu();q('#rel').textContent=!r?'Reliquat : —':r<du?'Il manque '+fm(du-r)+' F':'Reliquat à rendre : '+fm(r-du)+' F'};
@@ -243,7 +258,9 @@ async function showCat(){
 }
 function canevas(){const co=$('cc')?$('cc').value:'';const l=CATL.length?CATL:[];const t='code;libelle;prix;cadran\n'+(l.length?l.map(c=>[c.code,c.libelle,c.prix,c.cadran].join(';')).join('\n'):'PARA500;Paracetamol 500mg;100;1');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+t],{type:'text/csv'}));a.download='canevas-catalogue.csv';a.click()}
 function drawCat(){const q=norm($('cq').value),l=CATL.filter(c=>norm(c.code+c.libelle).includes(q));
- $('cl').innerHTML=`<small>${l.length} / ${CATL.length} prestation(s)</small><div class="wrap"><table><tr><th>Code</th><th>Libellé</th><th class="n">Prix</th><th class="n">Cadran</th></tr>${l.slice(0,100).map(c=>`<tr><td>${esc(c.code)}</td><td>${esc(c.libelle)}</td><td class="n">${fm(c.prix)}</td><td class="n">${c.cadran}</td></tr>`).join('')}</table></div>`+(l.length>100?'<small>100 premiers résultats affichés.</small>':'')}
+ $('cl').innerHTML=`<small>${l.length} / ${CATL.length} prestation(s)</small><div class="wrap"><table><tr><th>Code</th><th>Libellé</th><th class="n">Prix</th><th></th></tr>${l.slice(0,100).map(c=>`<tr><td>${esc(c.code)}</td><td>${esc(c.libelle)}</td><td class="n">${fm(c.prix)}</td><td>${['gest_zs','gest_commune','medchef'].includes(S.role)?`<button class="s" onclick="prixCat('${esc(c.id)}')">✏️</button>`:''}</td></tr>`).join('')}</table></div>`+(l.length>100?'<small>100 premiers résultats affichés.</small>':'')}
+async function prixCat(id){const c=CATL.find(x=>x.id==id),prix=prompt('Nouveau prix de '+c.libelle,c.prix);if(prix===null)return;try{msg(await call('catEdit',{id,prix:prix.trim()}),1);showCat()}catch(e){msg(e)}}
+async function histoCat(){try{const l=await call('historique');$('hc').innerHTML=l.length?l.map(x=>`<details><summary>${esc(x.date)} – ${esc(x.par)} – ${esc(x.commune)} – ${esc(x.action)}</summary><small style="white-space:pre-line">${esc(x.detail)}</small></details>`).join(''):'<small>Aucune modification enregistrée.</small>'}catch(e){msg(e)}}
 async function impCat(){
  if($('cc')&&!$('cc').value)return msg('Choisissez la commune (ou « Toutes les communes »)');
  if($('cm').value==='replace'&&!confirm('Remplacer tout le catalogue ? Les produits absents du fichier seront supprimés.'))return;

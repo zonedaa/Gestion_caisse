@@ -16,5 +16,6 @@ async function classeurTB(ExcelJS, d, titre, image) {
   if (image) s.addImage(wb.addImage({base64: image, extension: 'png'}), {tl: {col: 0, row: 17}, ext: {width: 600, height: 300}});
   feuille('Point journalier', ['Date', 'Formation sanitaire', 'Recette', 'Patient', 'Code', 'Passages'], [13, 28, 14, 26, 18, 10],
     d.jours.flatMap(j => (j.patients.length ? j.patients : [{nom: '', code: '', fois: ''}]).map((p, i) => [j.date.split('-').reverse().join('/'), j.centre, i ? '' : j.recette, p.nom, p.code, p.fois])));
+  feuille('Services', ['Date', 'Formation sanitaire', 'Service', 'Demandes', 'Montant', 'Actes demandés'], [13, 28, 16, 11, 14, 60], d.services.map(e => [e.date.split('-').reverse().join('/'), e.centre, e.service, e.demandes, e.montant, e.actes]));
   return wb;
 }

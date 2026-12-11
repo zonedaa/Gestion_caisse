@@ -37,7 +37,7 @@ function facturePDF(f) {
   bandeau(String(f.centre).toUpperCase(), 10);
   txt('Commune : ' + f.commune, 8, false, 'center'); y += 1; sep();
   txt('FACTURE', 12, true, 'center'); txt('N° ' + f.numero, 8, false, 'center'); y += 1;
-  info('Date', f.date); info('Caissier', f.caissier); info('Patient', f.patientNom);
+  info('Date', f.date); info('Caissier', f.caissier); info('Service', f.service); info('Patient', f.patientNom);
   const hautCode = y - 1.5, code = String(f.patientCode);
   ops.push(d => { d.setLineDashPattern([], 0).setLineWidth(0.4).roundedRect(M, hautCode, U, 7, 1.2, 1.2, 'S');
     font(d, 7); d.text('Code patient', M + 2, hautCode + 4.6); font(d, 10, true); d.setFontSize(9); d.text(code, R - 2, hautCode + 4.8, {align: 'right'}); });

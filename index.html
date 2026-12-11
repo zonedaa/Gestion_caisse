@@ -69,13 +69,15 @@ const TABS={commis:['caisse','patients','compte'],chef_poste:['tresor','rapport'
 const LBL={patients:'Patients',caisse:'Caisse',tresor:'Dépenses / Versements',rapport:'Rapport A12a',dash:'Tableau de bord',cat:'Catalogue des prix',fs:'Établissements',users:'Utilisateurs',compte:'Mon compte'};
 const ICO={caisse:'💵',tresor:'🏦',rapport:'📄',dash:'📊',cat:'🏷️',fs:'🏥',users:'👥',patients:'🔎',factures:'🧾'};
 LBL.factures='Factures';
+const TEINTES={Vert:['#0b6e4f','#37b88d'],Bleu:['#1558a8','#6aaeff'],Violet:['#5b3a9e','#b39ddb'],Bordeaux:['#8e1f3f','#f08aa6'],Marron:['#7a4a12','#e0a96a'],Ardoise:['#37474f','#a7bcc7']};
+function theme(k){const cle='teinte_'+(S?S.nom+'_'+S.prenom:'');try{if(k)localStorage.setItem(cle,k);else k=localStorage.getItem(cle)}catch(e){}const s=document.documentElement.style;if(!TEINTES[k]){s.removeProperty('--g');s.removeProperty('--g2');return}const c=TEINTES[k][matchMedia('(prefers-color-scheme:dark)').matches?1:0];s.setProperty('--g',c);s.setProperty('--g2',c+'22')}
 async function ventes(){if(!S)return;try{const v=await call('jour');if(S)$('jour').textContent='Ventes du jour : '+fm(v)+' F'}catch(e){}}
 setInterval(()=>{if(!document.hidden){ventes();if($('an'))suivi()}},30000);
 async function init(){
  if(S&&S.role==='med_commune')S.role='medchef';
  $('out').hidden=!S;$('who').textContent=S?`${S.nom} ${S.prenom} · ${ROLES[S.role]}`:'';$('ban').style.display='none';msg('');
- if(!S){$('nav').innerHTML='';$('jour').textContent='';return auth()}
- const t=TABS[S.role].filter(x=>x!=='compte');if(['gest_commune','medchef','gest_zs'].includes(S.role))t.push('factures');$('nav').innerHTML=t.map(x=>`<button id="t_${x}" onclick="go('${x}')"><i>${ICO[x]}</i>${LBL[x]}</button>`).join('');ventes();
+ if(!S){theme();$('nav').innerHTML='';$('jour').textContent='';return auth()}
+ const t=TABS[S.role].filter(x=>x!=='compte');if(['gest_commune','medchef','gest_zs'].includes(S.role))t.push('factures');if(t.includes('dash'))t.sort((a,b)=>(b==='dash')-(a==='dash'));theme();$('nav').innerHTML=t.map(x=>`<button id="t_${x}" onclick="go('${x}')"><i>${ICO[x]}</i>${LBL[x]}</button>`).join('');ventes();
  try{FSL=await call('myFs')}catch(e){}
  go(t[0]);pollNotif();
 }
@@ -109,16 +111,16 @@ const csv=t=>t.split(/\r?\n/).filter(l=>l.trim()).map(l=>l.split(l.includes('\t'
 const strip=r=>r.length&&/^(commune|code)$/i.test(String(r[0][0]))?r.slice(1):r;
 const histBox=code=>`<details><summary>📋 Historique du patient</summary><div class="row"><label>Du <input id="hd" type="date"></label><label>Au <input id="ha" type="date"></label></div><button class="s" onclick="histo('${esc(code)}')">Afficher les actes</button><div id="hl"></div></details>`;
 const V={
-async factures(){$('app').innerHTML=`<div class="card"><h3>Factures</h3><input id="fd" type="date" value="${new Date().toLocaleDateString('en-CA')}" onchange="listeFactures()"><div id="fl"></div></div>`;listeFactures()},
+async factures(){$('app').innerHTML=`<div class="card"><h3>Factures</h3><input id="fd" type="date" value="${new Date().toLocaleDateString('en-CA')}" onchange="listeFactures()"><div id="fl"></div></div><div class="card"><h3>Rapport d’annulation</h3><input id="am" type="month" value="${new Date().toLocaleDateString('en-CA').slice(0,7)}"><button class="p" onclick="rapportAnnul()">PDF du rapport</button></div>`;listeFactures()},
 patients(){$('app').innerHTML=`<div class="card"><h3>Dossier patient</h3><input id="dq" placeholder="Nom, ou code complet si autre centre" oninput="chercherDossier()"><div id="dr"></div><div id="dossier"></div></div>`},
 /* ---------- Caisse ---------- */
 async caisse(){
  try{cat=await call('catList')}catch(e){cat=[]}
  if(!pat){$('app').innerHTML=`<div class="card"><h3>1. Patient</h3><input id="pn" placeholder="Nom"><input id="pp" placeholder="Prénom"><input id="pt" type="tel" placeholder="Téléphone"><button class="p" id="np" onclick="newPat()">Enregistrer le patient</button></div>
   <div class="card"><h3>Patient déjà enregistré</h3><input id="pq" placeholder="Nom, ou code complet si autre centre" oninput="findPat()"><div id="pr"></div></div>`;return}
- sel=null;$('app').innerHTML=`<div class="card"><b>${esc(pat.nom)}</b><br>${esc(pat.code)}<br><button class="s" onclick="autrePatient()">Patient suivant</button></div>
- <div class="card"><h3>2. Prestations</h3>${cat.length?'':'<p class="err">Le catalogue des prix de votre commune est vide : demandez au gestionnaire de l’importer.</p>'}<input id="cf" placeholder="Rechercher un produit ou un acte" oninput="catFilter()"><div id="cs"></div><small>Double-clic sur un produit, ou sélection puis bouton.</small><br><button class="s" onclick="addLine()">Ajouter au panier</button><div id="cart"></div><div id="fac"></div></div>`;
- showFac();catFilter();drawCart();
+ sel=null;$('app').innerHTML=`<div class="card"><b>${esc(pat.nom)}</b><br>${esc(pat.code)}<br><button class="s d" id="pa" onclick="annulerPatient()">Annuler ce patient</button><button class="p" id="ps" hidden onclick="autrePatient()">Nouveau patient</button></div>
+ <div class="card"><h3>2. Prestations</h3>${cat.length?'':'<p class="err">Le catalogue des prix de votre commune est vide : demandez au gestionnaire de l’importer.</p>'}<label>Service demandeur<select id="svc"><option value="">— Choisir —</option><option>Dispensaire</option><option>Maternité</option><option>Laboratoire</option><option>Vente directe (sans consultation)</option></select></label><input id="cf" placeholder="Rechercher un produit ou un acte" oninput="catFilter()"><div id="cs"></div><small>Double-clic sur un produit, ou sélection puis bouton.</small><br><button class="s" onclick="addLine()">Ajouter au panier</button><div id="cart"></div><div id="fac"></div></div>`;
+ showFac();catFilter();drawCart();if(fac){$('pa').hidden=true;$('ps').hidden=false}
 },
 tresor(){
  $('app').innerHTML=`<div class="card"><h3>Dépense</h3><select id="dc">${Object.entries(DEP).map(([k,v])=>`<option value="${k}">(${k}) ${v}</option>`).join('')}</select><input id="dl" placeholder="Libellé"><input id="dm" type="number" placeholder="Montant (FCFA)"><button class="p" onclick="post('depense',{cadran:dc.value,libelle:dl.value,montant:dm.value},'Valider cette dépense ? Elle ne sera plus modifiable.')">Enregistrer la dépense</button></div>
@@ -167,17 +169,24 @@ async users(){
  $('ul').innerHTML=createUI()+`<h3>Comptes</h3>`+(u.length?`<table>${u.map(x=>`<tr><td><b>${esc(x.nom)} ${esc(x.prenom)}</b> <span class="tag">${x.statut=='en_attente'?'⏳ en attente':x.statut=='actif'?'actif':'refusé'}</span><br><small>${ROLES[x.role]}${x.commune?' · '+esc(x.commune):''}${x.fs?' · '+esc(fn(x.fs)):''}${x.tel?' · '+esc(x.tel):''}</small></td><td>${x.statut!='actif'?`<button class="s" onclick="val('${x.id}','actif')">Valider</button>`:''}${x.statut!='refuse'?`<button class="s d" onclick="val('${x.id}','refuse')">${x.statut=='actif'?'Désactiver':'Refuser'}</button>`:''}${S.role=='admin'?`<button class="s" onclick="rpw('${x.id}')">Mot de passe</button>`:''}</td></tr>`).join('')}</table>`:'<small>Aucun compte à gérer.</small>');cUI();cFs();pollNotif()}catch(e){msg(e)}
 },
 compte(){
- $('app').innerHTML=`<div class="card"><h3>Mon compte</h3><p><b>${esc(S.nom)} ${esc(S.prenom)}</b><br><small>${ROLES[S.role]}</small></p><p>Mot de passe actuel : <b id="mp">chargement…</b></p><input id="po" type="password" placeholder="Mot de passe actuel"><input id="pn1" type="password" placeholder="Nouveau mot de passe (6 caractères min.)"><button class="p" onclick="chPw()">Changer le mot de passe</button><button class="s d" onclick="logout()">Se déconnecter</button></div>`;showPw();
+ $('app').innerHTML=`<div class="card"><h3>Mon compte</h3><p><b>${esc(S.nom)} ${esc(S.prenom)}</b><br><small>${ROLES[S.role]}</small></p><p>Mot de passe actuel : <b id="mp">chargement…</b></p><input id="po" type="password" placeholder="Mot de passe actuel"><input id="pn1" type="password" placeholder="Nouveau mot de passe (6 caractères min.)"><button class="p" onclick="chPw()">Changer le mot de passe</button><p>Couleur de l’application</p><div class="row">${Object.keys(TEINTES).map(k=>`<button class="s" style="background:${TEINTES[k][0]};color:#fff" onclick="theme('${k}')">${k}</button>`).join('')}</div><button class="s d" onclick="logout()">Se déconnecter</button></div>`;showPw();
 }};
 /* ---------- Actions ---------- */
 async function newPat(){const nom=(pn.value.trim()+' '+pp.value.trim()).trim();if(!pn.value.trim()||!pp.value.trim())return msg('Saisissez le nom et le prénom');$('np').disabled=true;try{pat=await call('patientNew',{nom,tel:pt.value});cart=[];fac=null;V.caisse()}catch(e){msg(e);$('np').disabled=false}}
+async function annulerPatient(){if(!confirm('Annuler ce patient ? S’il n’a jamais rien acheté, il sera supprimé de la base.'))return;try{const sup=await call('patientAnnul',{code:pat.code});autrePatient();msg(sup?'Patient supprimé':'Saisie annulée : le patient a un historique, il reste dans la base',1)}catch(e){msg(e)}}
 function autrePatient(){pat=null;cart=[];fac=null;V.caisse()}
+async function rapportAnnul(){try{const l=await call('annulations',{mois:am.value});if(!l.length)return msg('Aucune annulation ce mois');
+ const d=new window.jspdf.jsPDF(),n=v=>String(v).replace(/\B(?=(\d{3})+(?!\d))/g,' ');let y=15;
+ const ligne=(t,gras)=>{d.setFont('helvetica',gras?'bold':'normal').setFontSize(gras?11:9);for(const p of d.splitTextToSize(String(t),180)){if(y>282){d.addPage();y=15}d.text(p,15,y);y+=5}};
+ ligne('RAPPORT D’ANNULATION – '+am.value.split('-').reverse().join('/'),true);ligne(l.length+' annulation(s), montant total : '+n(l.reduce((s,a)=>s+a.total,0))+' F',true);
+ for(const a of l){y+=4;ligne('Facture '+a.numero+' – '+n(a.total)+' F',true);ligne('Centre : '+a.centre+(a.service?' – Service : '+a.service:''));ligne('Vente du '+a.vendu+' par '+a.caissier);ligne('Patient : '+a.nom+' ('+a.patient+')');a.lignes.forEach(x=>ligne('  • '+x.libelle+' : '+x.qte+' × '+n(x.pu)+' = '+n(x.montant)+' F'));ligne('Annulée le '+a.le+' par '+a.par);ligne('Raison : '+a.motif)}
+ d.save('annulations-'+am.value+'.pdf')}catch(e){msg(e)}}
 async function listeFactures(){try{const l=await call('factures',{date:fd.value});$('fl').innerHTML=l.length?l.map(f=>`<div class="card"><b>${esc(f.numero)}</b> – ${fm(f.total)} F<br><small>${esc(f.centre)} · ${esc(f.patient)} · ${esc(f.caissier)}</small><br>${f.annulee?'<span class="err">Annulée</span>':`<button class="s d" onclick="annulerFacture('${esc(f.numero)}')">Annuler</button>`}</div>`).join(''):'<small>Aucune facture à cette date.</small>'}catch(e){msg(e)}}
 async function annulerFacture(numero){const motif=prompt('Annuler la facture '+numero+' ? Indiquez le motif :');if(!motif)return;try{msg(await call('annuler',{numero,motif}),1);listeFactures();ventes()}catch(e){msg(e)}}
 let donneesTB=null;
 async function suivi(){try{const mois=$('dmo').value,d=await call('suivi',{mois,fs:$('sfs').value});if(!$('gr'))return;donneesTB={d,mois,titre:'ComptaFS – '+($('sfs').selectedOptions[0]?.textContent||'')+' – '+mois.slice(0,4)};
  $('at').textContent='Recettes et dépenses '+mois.slice(0,4);graphique(d.mois);
- $('pj').innerHTML=`<div class="card"><h3>Point journalier (${mois.slice(5)}/${mois.slice(0,4)})</h3>${d.jours.length?d.jours.map(j=>`<p><b>${j.date.split('-').reverse().join('/')} – ${fm(j.recette)} F</b><br><small>${esc(j.centre)}</small></p>${j.patients.length?`<table><tr><th>Patient</th><th class="n">Passages</th></tr>${j.patients.map(p=>`<tr><td>${esc(p.nom)}<br><small>${esc(p.code)}</small></td><td class="n">${p.fois}</td></tr>`).join('')}</table>`:''}`).join(''):'<small>Aucune recette ce mois.</small>'}</div>`}catch(e){msg(e)}}
+ $('pj').innerHTML=`<div class="card"><h3>Demandes par service</h3>${d.services.length?d.services.map(e=>`<p><b>${e.date.split('-').reverse().join('/')} – ${esc(e.service)}</b> : ${e.demandes} demande(s), ${fm(e.montant)} F<br><small>${esc(e.centre)} · ${esc(e.actes)}</small></p>`).join(''):'<small>Aucune demande ce mois.</small>'}</div><div class="card"><h3>Point journalier (${mois.slice(5)}/${mois.slice(0,4)})</h3>${d.jours.length?d.jours.map(j=>`<p><b>${j.date.split('-').reverse().join('/')} – ${fm(j.recette)} F</b><br><small>${esc(j.centre)}</small></p>${j.patients.length?`<table><tr><th>Patient</th><th class="n">Passages</th></tr>${j.patients.map(p=>`<tr><td>${esc(p.nom)}<br><small>${esc(p.code)}</small></td><td class="n">${p.fois}</td></tr>`).join('')}</table>`:''}`).join(''):'<small>Aucune recette ce mois.</small>'}</div>`}catch(e){msg(e)}}
 function graphique(m){const c=$('gr').getContext('2d'),mx=Math.max(1,...m.flatMap(x=>[x.rec,x.dep]));c.fillStyle='#fff';c.fillRect(0,0,720,360);c.font='13px sans-serif';
  c.fillStyle='#0b6e4f';c.fillRect(90,10,14,14);c.fillStyle='#e0a800';c.fillRect(210,10,14,14);c.fillStyle='#222';c.textAlign='left';c.fillText('Recettes',110,22);c.fillText('Dépenses',230,22);
  c.textAlign='right';for(let i=0;i<=4;i++){const y=320-i*68;c.fillStyle='#ddd';c.fillRect(75,y,640,1);c.fillStyle='#222';c.fillText(fm(Math.round(mx*i/4)),70,y+4)}
@@ -197,7 +206,7 @@ function drawCart(){const e=$('cart');if(!e)return;let t=0;e.innerHTML=cart.leng
 let fac=null;
 function showFac(){const e=$('fac');if(e)e.innerHTML=fac&&fac.caissier===S.nom+' '+S.prenom?`<button class="p" onclick="imprimer()">🧾 Facture PDF n° ${esc(fac.numero)}</button>`:''}
 async function imprimer(){try{const d=facturePDF(fac),nom='facture-'+fac.numero+'.pdf',file=new File([d.output('blob')],nom,{type:'application/pdf'});if(navigator.canShare?.({files:[file]}))await navigator.share({files:[file]});else d.save(nom)}catch(e){if(e.name!=='AbortError')msg('Impossible de créer la facture')}}
-function valider(){if(!pat)return msg('Sélectionnez ou créez un patient');if(!cart.length)return msg('Ajoutez au moins une prestation');
+function valider(){if(!pat)return msg('Sélectionnez ou créez un patient');if(!cart.length)return msg('Ajoutez au moins une prestation');const service=$('svc').value;if(!service)return msg('Choisissez le service demandeur');
  const du=cart.reduce((s,l)=>s+cat.find(x=>x.id==l.id).prix*l.qte,0),d=document.createElement('dialog');d.className='card';d.style.width='min(90vw,360px)';
  d.innerHTML=`<h3>Encaissement</h3><p>À payer : <b>${fm(du)} F</b></p><input id="recu" type="number" inputmode="numeric" min="0" placeholder="Montant remis par le patient"><p id="rel">Reliquat : —</p><p class="err" id="de"></p><p><small>Après validation, le lot ne pourra plus être modifié.</small></p><button class="p" id="ok">Valider</button> <button class="s" id="non">Annuler</button>`;
  document.body.appendChild(d);d.showModal();d.onclose=()=>d.remove();
@@ -205,7 +214,7 @@ function valider(){if(!pat)return msg('Sélectionnez ou créez un patient');if(!
  q('#recu').oninput=()=>{const r=recu();q('#rel').textContent=!r?'Reliquat : —':r<du?'Il manque '+fm(du-r)+' F':'Reliquat à rendre : '+fm(r-du)+' F'};
  q('#non').onclick=()=>d.close();
  q('#ok').onclick=async()=>{const r=recu();if(r&&r<du)return q('#de').textContent='Montant remis insuffisant';q('#ok').disabled=q('#non').disabled=true;d.oncancel=e=>e.preventDefault();
-  try{const f=await call('ops',{patient:pat.code,lines:cart});fac={...f,recu:r};cart=[];drawCart();showFac();ventes();msg('Lot validé : '+fm(f.total)+' F',1);
+  try{const f=await call('ops',{patient:pat.code,lines:cart,service});fac={...f,recu:r};cart=[];drawCart();showFac();ventes();$('pa').hidden=true;$('ps').hidden=false;msg('Lot validé : '+fm(f.total)+' F',1);
    d.innerHTML=`<h3>Facture n° ${esc(fac.numero)}</h3><p>Total : <b>${fm(fac.total)} F</b>${r?`<br>Montant remis : ${fm(r)} F<br>Reliquat : <b>${fm(r-fac.total)} F</b>`:''}</p><button class="p" id="imp">🖨️ Imprimer la facture</button> <button class="s" id="fin">Fermer</button>`;
    d.querySelector('#imp').onclick=imprimer;d.querySelector('#fin').onclick=()=>d.close()}
   catch(e){q('#de').textContent=e.message||String(e);q('#ok').disabled=q('#non').disabled=false}}}

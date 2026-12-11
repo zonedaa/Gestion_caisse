@@ -33,6 +33,7 @@ nav button.on{border-left-color:var(--g);background:var(--g2)}nav:empty{display:
 [hidden]{display:none!important}.auth{max-width:360px;margin:24px auto;text-align:center;border-radius:36px;padding:24px;box-shadow:0 8px 28px #0002}.auth input,.auth select,.auth .p{width:100%;display:block;margin:10px 0;border-radius:30px;padding:13px 18px}
 .rond{width:104px;height:104px;border-radius:50%;margin:0 auto;border:4px solid var(--g);display:grid;place-items:center;background:#fff}.rond img{width:68px}.lien{border:0;background:none;color:var(--g);text-decoration:underline;padding:10px}.grise{opacity:.55;filter:grayscale(1);background:#8882}
 button.rouge{background:#b3261e;border-color:#b3261e;color:#fff}.service{border:2px solid var(--g)}.service select{width:100%;font-size:17px;padding:12px}
+.nuancier{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;max-width:420px}.nuancier button{aspect-ratio:1;border:1px solid #8886;border-radius:50%;padding:0;min-width:0}.autre{display:flex;align-items:center;gap:10px;margin:10px 0}.autre input{width:64px;height:40px;padding:2px;margin:0}
 </style>
 </head>
 <body>
@@ -72,10 +73,19 @@ const TABS={commis:['caisse','patients','compte'],chef_poste:['tresor','rapport'
 const LBL={patients:'Patients',caisse:'Caisse',tresor:'Dépenses / Versements',rapport:'Rapport A12a',dash:'Tableau de bord',cat:'Catalogue des prix',fs:'Établissements',users:'Utilisateurs',compte:'Mon compte'};
 const ICO={caisse:'💵',tresor:'🏦',rapport:'📄',dash:'📊',cat:'🏷️',fs:'🏥',users:'👥',patients:'🔎',factures:'🧾'};
 LBL.factures='Factures';
-const TEINTES={Vert:['#0b6e4f','#37b88d'],Bleu:['#1558a8','#6aaeff'],Violet:['#5b3a9e','#b39ddb'],Bordeaux:['#8e1f3f','#f08aa6'],Marron:['#7a4a12','#e0a96a'],Ardoise:['#37474f','#a7bcc7']};
-function theme(k){const cle='teinte_'+(S?S.nom+'_'+S.prenom:'');try{if(k)localStorage.setItem(cle,k);else k=localStorage.getItem(cle)}catch(e){}const s=document.documentElement.style;if(!TEINTES[k]){s.removeProperty('--g');s.removeProperty('--g2');return}const c=TEINTES[k][matchMedia('(prefers-color-scheme:dark)').matches?1:0];s.setProperty('--g',c);s.setProperty('--g2',c+'22')}
+const TEINTES={Vert:'#0b6e4f',Bleu:'#1558a8',Violet:'#5b3a9e',Bordeaux:'#8e1f3f',Marron:'#7a4a12',Ardoise:'#37474f'};   // anciens choix enregistrés
+function hsl(h,s,l){const a=s*Math.min(l,1-l),f=n=>{const k=(n+h/30)%12;return Math.round(255*(l-a*Math.max(-1,Math.min(k-3,9-k,1)))).toString(16).padStart(2,'0')};return'#'+f(0)+f(8)+f(4)}
+function nuancier(){const T=[0,20,40,90,145,175,205,225,265,325],cases=[...[.2,.28,.36,.44].flatMap(l=>T.map(h=>hsl(h,.7,l))),...[.12,.2,.28,.36,.44].map(l=>hsl(210,.1,l))];
+ return`<div class="nuancier">${cases.map(c=>`<button style="background:${c}" aria-label="Couleur ${c}" onclick="theme('${c}')"></button>`).join('')}</div><label class="autre">🎨 Autre couleur <input type="color" value="#0b6e4f" oninput="theme(this.value)"></label><button class="s" onclick="theme('defaut')">Couleur d’origine</button>`}
+// garde un contraste lisible : texte blanc sur la couleur en mode clair, couleur éclaircie en mode sombre
+function lisible(hex,sombre){let c=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));const lum=()=>c.reduce((s,v,i)=>{v/=255;v=v<=.03928?v/12.92:((v+.055)/1.055)**2.4;return s+v*[.2126,.7152,.0722][i]},0);
+ for(let n=0;n<40&&(sombre?lum()<.3:lum()>.18);n++)c=c.map(v=>sombre?v+(255-v)*.08:v*.92);return'#'+c.map(v=>Math.round(v).toString(16).padStart(2,'0')).join('')}
+function theme(k){const cle='teinte_'+(S?S.nom+'_'+S.prenom:'');try{if(k)localStorage.setItem(cle,k);else k=localStorage.getItem(cle)}catch(e){}const s=document.documentElement.style,h=TEINTES[k]||k;
+ if(!/^#[0-9a-f]{6}$/i.test(h||'')){s.removeProperty('--g');s.removeProperty('--g2');return}const c=lisible(h,matchMedia('(prefers-color-scheme:dark)').matches);s.setProperty('--g',c);s.setProperty('--g2',c+'22')}
 async function ventes(){if(!S)return;try{const v=await call('jour');if(S)$('jour').textContent='Ventes du jour : '+fm(v)+' F'}catch(e){}}
-setInterval(()=>{if(!document.hidden){ventes();if($('an'))suivi()}},30000);
+function actualiser(){if(!S||document.hidden)return;ventes();
+ if($('an'))V.dash2();else if($('fd')&&!document.querySelector('#fl details[open]'))listeFactures();else if($('a12'))rapport()}
+setInterval(actualiser,30000);document.addEventListener('visibilitychange',actualiser);
 async function init(){
  if(S&&S.role==='med_commune')S.role='medchef';
  $('out').hidden=!S;$('who').textContent=S?`${S.nom} ${S.prenom} · ${ROLES[S.role]}`:'';$('ban').style.display='none';msg('');
@@ -125,13 +135,14 @@ async factures(){$('app').innerHTML=`<div class="card"><h3>Factures</h3><input i
 patients(){$('app').innerHTML=`<div class="card"><h3>Dossier patient</h3><input id="dq" placeholder="Nom, ou code complet si autre centre" oninput="chercherDossier()"><div id="dr"></div><div id="dossier"></div></div>`},
 /* ---------- Caisse ---------- */
 async caisse(){
- try{cat=await call('catList')}catch(e){cat=[]}
+ if(!cat.length||Date.now()-catT>300000)try{cat=await call('catList');catT=Date.now()}catch(e){cat=[]}
  if(!pat){$('app').innerHTML=`<div class="card"><h3>1. Patient</h3><input id="pn" placeholder="Nom"><input id="pp" placeholder="Prénom"><input id="pt" type="tel" placeholder="Téléphone"><button class="p" id="np" onclick="newPat()">Enregistrer le patient</button></div>
-  <div class="card"><h3>Patient déjà enregistré</h3><input id="pq" placeholder="Nom, ou code complet si autre centre" oninput="findPat()"><div id="pr"></div></div>`;return}
+  ${listeAttente()}<div class="card"><h3>Patient déjà enregistré</h3><input id="pq" placeholder="Nom, ou code complet si autre centre" oninput="findPat()"><div id="pr"></div></div>`;return}
+ if(fac){$('app').innerHTML=`<div class="card"><b>${esc(pat.nom)}</b><br>${esc(pat.code)}<p>✅ Vente validée et verrouillée.</p><div id="fac"></div><button class="p" onclick="autrePatient()">➡️ Nouveau patient</button></div>`;showFac();return}
  sel=null;$('app').innerHTML=`<div class="card"><b>${esc(pat.nom)}</b><br>${esc(pat.code)}<br><button class="s rouge" id="pa" onclick="annulerPatient()">Annuler ce patient</button><button class="p" id="ps" hidden onclick="autrePatient()">Nouveau patient</button></div>
  <div class="card service"><h3>2. Service demandeur</h3><label><select id="svc"><option value="">— Choisir —</option><option>Dispensaire</option><option>Maternité</option><option>Laboratoire</option><option>Vente directe (sans consultation)</option></select></label></div>
- <div class="card"><h3>3. Prestations</h3>${cat.length?'':'<p class="err">Le catalogue des prix de votre commune est vide : demandez au gestionnaire de l’importer.</p>'}<input id="cf" placeholder="Rechercher un produit ou un acte" oninput="catFilter()"><div id="cs"></div><small>Double-clic sur un produit, ou sélection puis bouton.</small><br><button class="s" onclick="addLine()">Ajouter au panier</button><div id="cart"></div><div id="fac"></div></div>`;
- showFac();catFilter();drawCart();if(fac){$('pa').hidden=true;$('ps').hidden=false}
+ <div class="card"><h3>3. Prestations</h3>${cat.length?'':'<p class="err">Le catalogue des prix de votre commune est vide : demandez au gestionnaire de l’importer.</p>'}<input id="cf" placeholder="Rechercher un produit ou un acte" oninput="catFilter()"><div id="cs"></div><small>Double-clic sur un produit, ou sélection puis bouton.</small><br><button class="s" onclick="addLine()">Ajouter au panier</button><div id="cart"></div><button class="s" id="att" onclick="mettreEnAttente()">⏸️ Patient non encaissé : mettre en attente</button><div id="fac"></div></div>`;
+ showFac();catFilter();drawCart();if(fac){$('att').hidden=true;$('pa').hidden=true;$('ps').hidden=false}
 },
 tresor(){
  $('app').innerHTML=`<div class="card"><h3>Dépense</h3><select id="dc">${Object.entries(DEP).map(([k,v])=>`<option value="${k}">(${k}) ${v}</option>`).join('')}</select><input id="dl" placeholder="Libellé"><input id="dm" type="number" placeholder="Montant (FCFA)"><button class="p" onclick="post('depense',{cadran:dc.value,libelle:dl.value,montant:dm.value},'Valider cette dépense ? Elle ne sera plus modifiable.')">Enregistrer la dépense</button></div>
@@ -181,9 +192,16 @@ async users(){
  $('ul').innerHTML=createUI()+`<h3>Comptes</h3>`+(u.length?`<table>${u.map(x=>`<tr><td><b>${esc(x.nom)} ${esc(x.prenom)}</b> <span class="tag">${x.statut=='en_attente'?'⏳ en attente':x.statut=='actif'?'actif':'refusé'}</span><br><small>${ROLES[x.role]}${x.commune?' · '+esc(x.commune):''}${x.fs?' · '+esc(fn(x.fs)):''}${x.tel?' · '+esc(x.tel):''}</small></td><td>${x.statut!='actif'?`<button class="s" onclick="val('${x.id}','actif')">Valider</button>`:''}${x.statut!='refuse'?`<button class="s d" onclick="val('${x.id}','refuse')">${x.statut=='actif'?'Désactiver':'Refuser'}</button>`:''}${S.role=='admin'?`<button class="s" onclick="rpw('${x.id}')">Mot de passe</button>`:''}</td></tr>`).join('')}</table>`:'<small>Aucun compte à gérer.</small>');cUI();cFs();pollNotif()}catch(e){msg(e)}
 },
 compte(){
- $('app').innerHTML=`<div class="card"><h3>Mon compte</h3><p><b>${esc(S.nom)} ${esc(S.prenom)}</b><br><small>${ROLES[S.role]}</small></p><p>Mot de passe actuel : <b id="mp">chargement…</b></p><input id="po" type="password" placeholder="Mot de passe actuel"><input id="pn1" type="password" placeholder="Nouveau mot de passe (6 caractères min.)"><button class="p" onclick="chPw()">Changer le mot de passe</button><input id="em" type="email" placeholder="Mon adresse mail (alertes d’annulation)"><button class="s" onclick="saveMail()">Enregistrer l’adresse</button><p>Couleur de l’application</p><div class="row">${Object.keys(TEINTES).map(k=>`<button class="s" style="background:${TEINTES[k][0]};color:#fff" onclick="theme('${k}')">${k}</button>`).join('')}</div><button class="s d" onclick="logout()">Se déconnecter</button></div>`;showPw();
+ $('app').innerHTML=`<div class="card"><h3>Mon compte</h3><p><b>${esc(S.nom)} ${esc(S.prenom)}</b><br><small>${ROLES[S.role]}</small></p><p>Mot de passe actuel : <b id="mp">chargement…</b></p><input id="po" type="password" placeholder="Mot de passe actuel"><input id="pn1" type="password" placeholder="Nouveau mot de passe (6 caractères min.)"><button class="p" onclick="chPw()">Changer le mot de passe</button><input id="em" type="email" placeholder="Mon adresse mail (alertes d’annulation)"><button class="s" onclick="saveMail()">Enregistrer l’adresse</button><p>Couleur de l’application</p>${nuancier()}<button class="s d" onclick="logout()">Se déconnecter</button></div>`;showPw();
 }};
 /* ---------- Actions ---------- */
+let catT=0;
+const cleAtt=()=>'attente_'+S.nom+'_'+S.prenom;
+const attentes=()=>{try{return JSON.parse(localStorage.getItem(cleAtt()))||[]}catch(e){return[]}};
+const garder=l=>{try{localStorage.setItem(cleAtt(),JSON.stringify(l));return true}catch(e){return false}};
+function listeAttente(){const l=attentes();return l.length?`<div class="card"><h3>En attente de paiement</h3>${l.map((a,i)=>`<p>${esc(a.pat.nom)} – ${esc(a.pat.code)}<br><button class="s" onclick="reprendre(${i})">▶️ Reprendre</button></p>`).join('')}</div>`:''}
+function mettreEnAttente(){if(!garder([...attentes().filter(a=>a.pat.code!==pat.code),{pat,cart,svc:$('svc').value}]))return msg('Impossible de garder le panier sur cet appareil');autrePatient();msg('Mis en attente : aucune vente enregistrée',1)}
+async function reprendre(i){const l=attentes(),a=l.splice(i,1)[0];garder(l);pat=a.pat;cart=a.cart;fac=null;await V.caisse();$('svc').value=a.svc;cart=cart.filter(x=>cat.some(c=>c.id==x.id));drawCart()}
 async function newPat(){const nom=(pn.value.trim()+' '+pp.value.trim()).trim();if(!pn.value.trim()||!pp.value.trim())return msg('Saisissez le nom et le prénom');$('np').disabled=true;try{pat=await call('patientNew',{nom,tel:pt.value});cart=[];fac=null;V.caisse()}catch(e){msg(e);$('np').disabled=false}}
 async function annulerPatient(){if(!confirm('Annuler ce patient ? S’il n’a jamais rien acheté, il sera supprimé de la base.'))return;try{const sup=await call('patientAnnul',{code:pat.code});autrePatient();msg(sup?'Patient supprimé':'Saisie annulée : le patient a un historique, il reste dans la base',1)}catch(e){msg(e)}}
 function autrePatient(){pat=null;cart=[];fac=null;V.caisse()}
@@ -223,16 +241,19 @@ function showFac(){const e=$('fac');if(e)e.innerHTML=fac&&fac.caissier===S.nom+'
 async function imprimer(){try{const d=facturePDF(fac),nom='facture-'+fac.numero+'.pdf',file=new File([d.output('blob')],nom,{type:'application/pdf'});if(navigator.canShare?.({files:[file]}))await navigator.share({files:[file]});else d.save(nom)}catch(e){if(e.name!=='AbortError')msg('Impossible de créer la facture')}}
 function valider(){if(!pat)return msg('Sélectionnez ou créez un patient');if(!cart.length)return msg('Ajoutez au moins une prestation');const service=$('svc').value;if(!service)return msg('Choisissez le service demandeur');
  const du=cart.reduce((s,l)=>s+cat.find(x=>x.id==l.id).prix*l.qte,0),d=document.createElement('dialog');d.className='card';d.style.width='min(90vw,360px)';
- d.innerHTML=`<h3>Encaissement</h3><p>À payer : <b>${fm(du)} F</b></p><input id="recu" type="number" inputmode="numeric" min="0" placeholder="Montant remis par le patient"><p id="rel">Reliquat : —</p><p class="err" id="de"></p><p><small>Après validation, le lot ne pourra plus être modifié.</small></p><button class="p" id="ok">Valider</button> <button class="s rouge" id="non">Annuler</button>`;
+ d.innerHTML=`<h3>Encaissement</h3><p>À payer : <b>${fm(du)} F</b></p><input id="recu" type="number" inputmode="numeric" min="0" placeholder="Montant remis par le patient (obligatoire)"><p id="rel">Reliquat : —</p><p class="err" id="de"></p><p><small>Après validation, le lot ne pourra plus être modifié.</small></p><div id="b1"><button class="p" id="ok">Valider</button> <button class="s rouge" id="non">Corriger (retour au panier)</button></div><div id="conf" hidden><p><b>Êtes-vous sûr de vouloir valider ? Après « Oui », plus aucune modification ne sera possible.</b></p><button class="p" id="oui">Oui, valider</button> <button class="s rouge" id="nonc">Non, modifier</button></div>`;
  document.body.appendChild(d);d.showModal();d.onclose=()=>d.remove();
  const q=s=>d.querySelector(s),recu=()=>+q('#recu').value||0;
- q('#recu').oninput=()=>{const r=recu();q('#rel').textContent=!r?'Reliquat : —':r<du?'Il manque '+fm(du-r)+' F':'Reliquat à rendre : '+fm(r-du)+' F'};
+ q('#ok').disabled=true;q('#recu').oninput=()=>{const r=recu();q('#ok').disabled=r<du;q('#rel').textContent=!r?'Reliquat : —':r<du?'Il manque '+fm(du-r)+' F':'Reliquat à rendre : '+fm(r-du)+' F'};
  q('#non').onclick=()=>d.close();
- q('#ok').onclick=async()=>{const r=recu();if(r&&r<du)return q('#de').textContent='Montant remis insuffisant';q('#ok').disabled=q('#non').disabled=true;d.oncancel=e=>e.preventDefault();
-  try{const f=await call('ops',{patient:pat.code,lines:cart,service});fac={...f,recu:r};cart=[];drawCart();showFac();ventes();$('pa').hidden=true;$('ps').hidden=false;msg('Lot validé : '+fm(f.total)+' F',1);
-   d.innerHTML=`<h3>Facture n° ${esc(fac.numero)}</h3><p>Total : <b>${fm(fac.total)} F</b>${r?`<br>Montant remis : ${fm(r)} F<br>Reliquat : <b>${fm(r-fac.total)} F</b>`:''}</p><button class="p" id="imp">🖨️ Imprimer la facture</button> <button class="s" id="fin">Fermer</button>`;
-   d.querySelector('#imp').onclick=imprimer;d.querySelector('#fin').onclick=()=>d.close()}
-  catch(e){q('#de').textContent=e.message||String(e);q('#ok').disabled=q('#non').disabled=false}}}
+ const demander=v=>{q('#conf').hidden=!v;q('#b1').hidden=v;q('#recu').readOnly=v};
+ q('#ok').onclick=()=>{if(recu()<du)return q('#de').textContent='Encaissez d’abord : montant remis insuffisant';q('#de').textContent='';demander(true)};
+ q('#nonc').onclick=()=>d.close();
+ q('#oui').onclick=async()=>{const r=recu();if(r<du)return q('#de').textContent='Encaissez d’abord : montant remis insuffisant';q('#oui').disabled=q('#nonc').disabled=true;d.oncancel=e=>e.preventDefault();q('#oui').textContent='Enregistrement…';const t0=Date.now();
+  try{const f=await call('ops',{patient:pat.code,lines:cart,service,recu:r});fac={...f,recu:r};cart=[];drawCart();showFac();ventes();$('att').hidden=true;$('pa').hidden=true;$('ps').hidden=false;msg('Lot validé : '+fm(f.total)+' F',1);
+   V.caisse();d.innerHTML=`<h3>Facture n° ${esc(fac.numero)}</h3><p>Total : <b>${fm(fac.total)} F</b>${r?`<br>Montant remis : ${fm(r)} F<br>Reliquat : <b>${fm(r-fac.total)} F</b>`:''}</p><p><small>Enregistré en ${((Date.now()-t0)/1000).toFixed(1)} s</small></p><button class="p" id="imp">🖨️ Imprimer la facture</button> <button class="p" id="suiv">➡️ Patient suivant</button> <button class="s" id="fin">Fermer</button>`;
+   d.querySelector('#imp').onclick=imprimer;d.querySelector('#fin').onclick=()=>d.close();d.querySelector('#suiv').onclick=()=>{d.close();autrePatient()}}
+  catch(e){q('#oui').textContent='Oui, valider';q('#de').textContent=e.message||String(e);q('#oui').disabled=q('#nonc').disabled=false}}}
 async function post(a,d,c){if(!confirm(c))return;try{await call(a,d);msg('Enregistré',1)}catch(e){msg(e)}}
 const MOIS=['janvier','février','mars','avril','mai','juin','juillet','août','septembre','octobre','novembre','décembre'];
 const memo=k=>{try{return localStorage.getItem(k)||''}catch(e){return''}};

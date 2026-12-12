@@ -3,35 +3,29 @@
 ## Fichiers modifiés
 | Fichier | Changement |
 |---|---|
-| `index.html` | Nouvel écran de connexion (cercle à bord lumineux tournant), mot de passe oublié, champ e-mail à l'inscription |
-| `sw.js` | Version du cache v28 → v31 (oblige les téléphones à charger la nouvelle page) |
+| `index.html` | Écran de connexion en cercle (un seul bord lumineux qui tourne et change de couleur), icônes, œil sur le mot de passe, « Mot de passe oublié ? », champ e-mail à l'inscription, écran « Nouveau mot de passe » |
+| `sw.js` | Cache v28 → v33 (les téléphones chargent la nouvelle page) |
 
-## Fichier ajouté
+## Fichiers ajoutés
 | Fichier | Rôle |
 |---|---|
-| `apps-script/Code_mdp_oublie.gs` | Code serveur du « mot de passe oublié » (à ajouter à Apps Script) |
+| `apps-script/Code_mdp_oublie.gs` | Module serveur « mot de passe oublié » (à ajouter à Apps Script) |
 | `MODIFICATIONS.md` | Ce document |
 
-## Fichiers inchangés
-`Code.gs`, `apps-script/Code.gs`, `facture.js`, `a12a.js`, `excel.js`, `manifest.json`, images/icônes, `README.md`, dossier `github/` (ancienne copie, non utilisée).
+## Inchangés
+Tout le reste (dont `Code.gs` : c'est une ANCIENNE version, ne pas le coller dans Apps Script).
 
-## À importer dans GitHub (racine du dépôt)
-1. `index.html` (remplacer)
-2. `sw.js` (remplacer)
-Rien d'autre. Attendre 1-2 minutes (GitHub Pages), puis ouvrir l'application et la recharger une fois.
+## GitHub (racine du dépôt) : remplacer `index.html` et `sw.js`. Attendre 1-2 min, recharger l'appli.
 
-## À faire dans Google Apps Script (uniquement pour « mot de passe oublié »)
-1. Ouvrir le Google Sheet > Extensions > Apps Script.
-2. Coller le contenu de `apps-script/Code_mdp_oublie.gs` à la FIN de votre code actuel (ne rien supprimer).
-3. Modifier `APP_URL` (adresse GitHub Pages de l'application, avec le / final).
-4. Dans `doPost`, ajouter `'mdpOublie'` et `'mdpReset'` à la liste des actions publiques (celle qui contient `'login'`).
-5. Dans l'objet des actions (près de `login:` / `register:`), ajouter :
-   `mdpOublie: p => mdpOublie_(p),`
-   `mdpReset: p => mdpReset_(p),`
-6. Enregistrer, puis Déployer > Gérer les déploiements > crayon > Nouvelle version > Déployer.
-7. À la première utilisation, Google demandera l'autorisation d'envoyer des e-mails : accepter.
+## Apps Script (pour « mot de passe oublié »)
+1. Coller `Code_mdp_oublie.gs` À LA FIN de votre code actuel (ne rien supprimer).
+2. Modifier `APP_URL` (adresse GitHub Pages, avec le « / » final).
+3. Dans `doPost`, juste après la ligne `const p = JSON.parse(e.postData.contents)…`, ajouter UNE ligne :
+   `if (p.action === 'mdpOublie' || p.action === 'mdpReset') return ContentService.createTextOutput(JSON.stringify({ok: true, data: routeMdp_(p)})).setMimeType(ContentService.MimeType.JSON);`
+4. Déployer > Gérer les déploiements > crayon > Nouvelle version > Déployer.
+5. Exécuter `testerEnvoi` une fois (autoriser l'envoi d'e-mails).
+6. Facultatif : exécuter `verifierMdp('Nom','Prénom','MotDePasse')` → doit afficher true.
 
-## Important
-- Le `Code.gs` du zip est une ancienne version (connexion par e-mail) : ne le collez PAS à la place de votre code actuel.
-- L'inscription envoie maintenant aussi `email`. Le serveur doit enregistrer ce champ dans la colonne `email` de l'onglet Utilisateurs. Sinon, l'e-mail se renseigne dans « Mon compte ».
-- Sans l'étape Apps Script, l'écran de connexion fonctionne, mais « Mot de passe oublié » affichera « fonction pas encore activée ».
+## Limites à connaître
+- L'e-mail est lu dans la colonne `email` de l'onglet Utilisateurs (renseignée via « Mon compte »).
+- Le champ e-mail du formulaire d'inscription est envoyé au serveur ; il n'est enregistré que si votre `register` actuel le gère.

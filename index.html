@@ -76,7 +76,7 @@ const API="https://script.google.com/macros/s/AKfycbxlhYZx1xlGSqrwUoLI_unQOhmmoI
 const REC={1:'Médicaments et consommables',2:'Carnets et cartes',3:'Consultations soins curatifs',4:'Accouchements',5:'SMI (CPN, CPoN, PF)',6:'Hospitalisations / Mise en observation',7:'Chirurgie',8:'Laboratoire',9:'Radiologie',10:'Autres prestations',11:'Intérêts reçus',12:'Autres recettes, apports financiers'};
 const DEP={14:'Médicaments et matériel à céder',15:'Petit matériel et consommables',16:'Énergie, eau et combustibles',17:'Fournitures de bureau, produits d’entretien, pièces',18:'Transport et déplacement',19:'Autres services et entretien',20:'Contribution au fonctionnement EEZS',21:'Fonctionnement des COGECS',22:'Autres dépenses',23:'Personnel',24:'Primes et gratifications pour personnel',25:'Frais de tenue de compte',27:'Construction',28:'Équipement'};
 const ROLES={commis:'Commis',chef_poste:'Chef de poste',gest_commune:'Gestionnaire comptable commune',medchef:'Médecin-chef commune',gest_zs:'Gestionnaire comptable zone sanitaire',admin:'Administrateur'};
-let S=JSON.parse(localStorage.getItem('cfs2')||'null'),pat=null,cart=[],cat=[],FSL=[],FSP=[],CATL=[],catF='tout',catTy='m';
+let catP=null;let S=JSON.parse(localStorage.getItem('cfs2')||'null'),pat=null,cart=[],cat=[],FSL=[],FSP=[],CATL=[],catF='tout',catTy='m';
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),fm=n=>new Intl.NumberFormat('fr-FR').format(Math.round(n||0));
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 const mois0=()=>new Date().toISOString().slice(0,7);
@@ -121,7 +121,8 @@ async function init(){
  if(!S){theme();$('nav').innerHTML='';$('jour').textContent='';$('avis').innerHTML='';return auth()}
  $('app').innerHTML='<p style="text-align:center;padding:48px 0;opacity:.7">Chargement…</p>';avis();
  const t=TABS[S.role].filter(x=>x!=='compte');if(['chef_poste','gest_commune','medchef','gest_zs'].includes(S.role))t.push('factures');if(t.includes('dash'))t.sort((a,b)=>(b==='dash')-(a==='dash'));theme();$('nav').innerHTML=t.map(x=>`<button id="t_${x}" onclick="go('${x}')"><i>${ICO[x]}</i><span>${LBL[x]}</span></button>`).join('');ventes();
- try{FSL=await call('myFs')}catch(e){}
+ const fsr=call('myFs').then(l=>{FSL=l}).catch(()=>{});
+ if(['rapport','dash','users','fs','cat'].includes(t[0]))await fsr;   // les autres accueils (caisse, patients) s'affichent sans attendre
  go(t[0]);pollNotif();
 }
 function go(t){msg('');document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.id==='t_'+t));V[t]()}
@@ -173,7 +174,10 @@ async factures(){$('app').innerHTML=`<div class="card"><h3>Factures</h3><input i
 patients(){$('app').innerHTML=`<div class="card"><h3>Dossier patient</h3><input id="dq" placeholder="Nom, ou code complet si autre centre" oninput="chercherDossier()"><div id="dr"></div><div id="dossier"></div></div>`},
 /* ---------- Caisse ---------- */
 async caisse(){
- if(!cat.length||Date.now()-catT>300000)try{cat=(await call('catList',{type:'tout'})).sort((a,b)=>(a.src===b.src?0:a.src==='a'?-1:1));catT=Date.now()}catch(e){cat=[]}
+ if(!cat.length||Date.now()-catT>300000){
+  const ch=catP=catP||call('catList',{type:'tout'}).then(r=>{cat=r.sort((a,b)=>(a.src===b.src?0:a.src==='a'?-1:1));catT=Date.now()}).catch(()=>{cat=[]}).finally(()=>{catP=null});
+  if(pat)await ch;   // sans patient, le formulaire s'affiche tout de suite et le catalogue charge en arrière-plan
+ }
  if(!pat){$('app').innerHTML=`<div class="card"><h3>1. Patient</h3><input id="pn" placeholder="Nom"><input id="pp" placeholder="Prénom"><input id="pt" type="tel" placeholder="Téléphone"><button class="p" id="np" onclick="newPat()">Enregistrer le patient</button></div>
   ${listeAttente()}<div class="card"><h3>Patient déjà enregistré</h3><input id="pq" placeholder="Nom, ou code complet si autre centre" oninput="findPat()"><div id="pr"></div></div>`;return}
  if(fac){$('app').innerHTML=`<div class="card"><b>${esc(pat.nom)}</b><br>${esc(pat.code)}<p>✅ Vente validée et verrouillée.</p><div id="fac"></div><button class="p" onclick="autrePatient()">➡️ Nouveau patient</button></div>`;showFac();return}

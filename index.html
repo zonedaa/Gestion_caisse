@@ -119,7 +119,7 @@ async function init(){
  suivreNom();
  $('out').hidden=!S;$('who').textContent=S?`${S.nom} ${S.prenom} · ${ROLES[S.role]}`:'';$('ban').style.display='none';msg('');
  if(!S){theme();$('nav').innerHTML='';$('jour').textContent='';$('avis').innerHTML='';return auth()}
- avis();
+ $('app').innerHTML='<p style="text-align:center;padding:48px 0;opacity:.7">Chargement…</p>';avis();
  const t=TABS[S.role].filter(x=>x!=='compte');if(['chef_poste','gest_commune','medchef','gest_zs'].includes(S.role))t.push('factures');if(t.includes('dash'))t.sort((a,b)=>(b==='dash')-(a==='dash'));theme();$('nav').innerHTML=t.map(x=>`<button id="t_${x}" onclick="go('${x}')"><i>${ICO[x]}</i><span>${LBL[x]}</span></button>`).join('');ventes();
  try{FSL=await call('myFs')}catch(e){}
  go(t[0]);pollNotif();

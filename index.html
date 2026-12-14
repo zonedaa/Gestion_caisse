@@ -69,6 +69,8 @@ button.rouge{background:#b3261e;border-color:#b3261e;color:#fff}.service{border:
 <div id="inst" style="background:var(--g2);padding:10px 14px;display:none;align-items:center;gap:10px"><span style="flex:1">Installer ComptaFS sur cet appareil</span><button class="s" onclick="installApp()">Installer</button><button class="s" onclick="this.parentNode.style.display='none'">✕</button></div>
 <div id="shell"><nav id="nav"></nav><div id="contenu"><div id="jour"></div><div id="etat"></div><div id="ban"></div><div id="avis"></div><main><p id="msg"></p><div id="app"></div></main></div></div>
 <script src="jspdf.umd.min.js"></script>
+<script src="qrcode.js"></script>
+<script src="jsQR.js"></script>
 <script src="facture.js"></script>
 <script src="a12a.js"></script>
 <script src="excel.js"></script>
@@ -79,7 +81,7 @@ const REC={1:'Médicaments et consommables',2:'Carnets et cartes',3:'Consultatio
 const DEP={14:'Médicaments et matériel à céder',15:'Petit matériel et consommables',16:'Énergie, eau et combustibles',17:'Fournitures de bureau, produits d’entretien, pièces',18:'Transport et déplacement',19:'Autres services et entretien',20:'Contribution au fonctionnement EEZS',21:'Fonctionnement des COGECS',22:'Autres dépenses',23:'Personnel',24:'Primes et gratifications pour personnel',25:'Frais de tenue de compte',27:'Construction',28:'Équipement'};
 const ROLES={commis:'Commis',chef_poste:'Chef de poste',gest_commune:'Gestionnaire comptable commune',medchef:'Médecin-chef commune',car:'CAR – Chargé de l’administration des ressources (zone sanitaire)',rfc:'RFC – Responsable finance comptabilité (zone sanitaire)',mczs:'MCZS – Médecin coordonnateur de zone sanitaire',gest_zs:'Gestionnaire comptable zone sanitaire (ancien rôle)',admin:'Administrateur'};
 const ZS=['car','rfc','mczs','gest_zs'],ZONE=['admin',...ZS],GEST=[...ZS,'gest_commune','medchef'];   // niveau zone sanitaire : toutes les formations paramétrées, par commune
-const TYPES={commune:'Formation sanitaire de commune (hospitalise)',arrondissement:'Formation sanitaire d’arrondissement (n’hospitalise pas)'};
+let TYPES={},TYPL=[];
 let catP=null;let S=JSON.parse(localStorage.getItem('cfs2')||'null'),pat=null,cart=[],cat=[],FSL=[],FSP=[],CATL=[],catF='tout',catTy='m';
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),fm=n=>new Intl.NumberFormat('fr-FR').format(Math.round(n||0));
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -101,7 +103,8 @@ function logout(){S=null;localStorage.removeItem('cfs2');HL.fermer();init()}
 function seDeconnecter(){const n=HL.pret()?HL.enAttente():0;if(n&&!confirm(n+' opération(s) pas encore envoyée(s) : elles restent sur l’appareil et partiront à votre prochaine connexion avec ce compte. Se déconnecter quand même ?'))return;logout()}
 const TABS={commis:['caisse','patients','compte'],chef_poste:['tresor','rapport','dash','patients','compte'],gest_commune:['rapport','dash','cat','grat','users','patients','compte'],medchef:['rapport','dash','cat','grat','users','patients','compte'],gest_zs:['rapport','dash','cat','grat','fs','users','patients','compte'],admin:['users','fs','cat','grat','rapport','dash','compte']};
 TABS.car=TABS.rfc=TABS.mczs=TABS.gest_zs;
-const LBL={patients:'Patients',caisse:'Caisse',tresor:'Dépenses / Versements',rapport:'Rapport A12a',dash:'Tableau de bord',cat:'Catalogue des prix',grat:'Gratuités',fs:'Établissements',users:'Utilisateurs',compte:'Mon compte'};
+Object.values(TABS).forEach(t=>{if(t.includes('dash')&&!t.includes('analyse'))t.splice(t.indexOf('dash')+1,0,'analyse')});
+const LBL={analyse:'Analyse',patients:'Patients',caisse:'Caisse',tresor:'Dépenses / Versements',rapport:'Rapport A12a',dash:'Tableau de bord',cat:'Catalogue des prix',grat:'Gratuités',fs:'Établissements',users:'Utilisateurs',compte:'Mon compte'};
 const ICO={grat:'🎁',caisse:'💵',tresor:'🏦',rapport:'📄',dash:'📊',cat:'🏷️',fs:'🏥',users:'👥',patients:'🔎',factures:'🧾'};
 LBL.factures='Factures';
 const TEINTES={Vert:'#0b6e4f',Bleu:'#1558a8',Violet:'#5b3a9e',Bordeaux:'#8e1f3f',Marron:'#7a4a12',Ardoise:'#37474f'};   // anciens choix enregistrés
@@ -187,7 +190,7 @@ const strip=r=>r.length&&/^(commune|code)$/i.test(String(r[0][0]))?r.slice(1):r;
 const histBox=code=>`<details><summary>📋 Historique du patient</summary><div class="row"><label>Du <input id="hd" type="date"></label><label>Au <input id="ha" type="date"></label></div><button class="s" onclick="histo('${esc(code)}')">Afficher les actes</button><div id="hl"></div></details>`;
 const V={
 async factures(){$('app').innerHTML=`<div class="card"><h3>Factures</h3><input id="fd" type="date" value="${new Date().toLocaleDateString('en-CA')}" onchange="listeFactures()"><div id="fl"></div></div>${S.role==='chef_poste'?'':`<div class="card"><h3>Rapport d’annulation</h3><input id="am" type="month" value="${new Date().toLocaleDateString('en-CA').slice(0,7)}"><button class="p" onclick="rapportAnnul()">PDF du rapport</button></div>`}`;listeFactures()},
-patients(){$('app').innerHTML=`<div class="card"><h3>Dossier patient</h3><input id="dq" placeholder="${S.role==='commis'?'Nom, ou code complet si autre centre':'Identifiant du patient (ex. ABO-HOUN-26-000001)'}" oninput="chercherDossier()"><div id="dr"></div><div id="dossier"></div></div>`},
+patients(){$('app').innerHTML=`<div class="card"><h3>Dossier patient</h3><input id="dq" placeholder="${S.role==='commis'?'Nom, ou code complet si autre centre':'Identifiant du patient (ex. ABO-HOUN-000001)'}" oninput="chercherDossier()"><div id="dr"></div><div id="dossier"></div></div>`},
 /* ---------- Caisse ---------- */
 async caisse(){
  cat=HL.catalogue();HL.actualiserSiVieux();   // le catalogue de l'appareil s'affiche tout de suite ; la mise à jour se fait en arrière-plan
@@ -233,12 +236,13 @@ async cat(){
 },
 /* ---------- Établissements ---------- */
 async fs(){
- try{FSL=await call('myFs')}catch(e){msg(e)}
+ try{[FSL,TYPL]=await Promise.all([call('myFs'),call('typeList')]);TYPES=Object.fromEntries(TYPL.map(t=>[t.code,t.nom]))}catch(e){msg(e)}
  const coms=[...new Set(FSL.map(f=>f.commune))].sort();
  $('app').innerHTML=`<div class="card"><h3>Ajouter une formation sanitaire</h3><input id="an" list="dlc" placeholder="Commune (choisir ou saisir une nouvelle)"><datalist id="dlc">${coms.map(c=>`<option value="${esc(c)}">`).join('')}</datalist><input id="aa" placeholder="Arrondissement"><input id="af" placeholder="Nom de la formation sanitaire"><select id="ay">${Object.entries(TYPES).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select><button class="p" onclick="fsAdd()">Ajouter</button></div>
  <div class="card"><h3>Formations sanitaires <span class="tag" id="fcount"></span></h3><input id="ff" placeholder="Rechercher (commune, arrondissement, nom)…" oninput="drawFs()"><div id="fl"></div></div>
  <div class="card"><h3>Renommer une commune</h3><select id="ro"><option value="">Commune actuelle…</option>${coms.map(c=>`<option>${esc(c)}</option>`).join('')}</select><input id="rnw" placeholder="Nouveau nom"><button class="s" onclick="renCom()">Renommer (formations, catalogue et comptes)</button></div>
- <div class="card"><details><summary>Import en masse par fichier (facultatif)</summary><small>Colonnes : commune ; arrondissement ; formation sanitaire ; type (facultatif : « commune » ou « arrondissement »)</small><input type="file" accept=".csv,.txt" onchange="fromFile(this,'ct')"><textarea id="ct" rows="6"></textarea><button class="p" onclick="imp('fsImport',{},V.fs)">Importer</button></details></div>`;
+ <div class="card"><details><summary>Import en masse par fichier (facultatif)</summary><small>Colonnes : commune ; arrondissement ; formation sanitaire ; type (facultatif : « CSC », « CSA » ou le nom exact d’un type)</small><input type="file" accept=".csv,.txt" onchange="fromFile(this,'ct')"><textarea id="ct" rows="6"></textarea><button class="p" onclick="imp('fsImport',{},V.fs)">Importer</button></details></div>`;
+ if(S.role==='admin')$('app').insertAdjacentHTML('afterbegin',typesCard());
  drawFs();
 },
 /* ---------- Utilisateurs ---------- */
@@ -389,6 +393,9 @@ function drawFs(){
  $('fcount').textContent=l.length+' / '+FSL.length;
  $('fl').innerHTML=`<div class="wrap"><table>${l.slice(0,60).map(f=>`<tr><td><input id="fc_${f.id}" value="${esc(f.commune)}" placeholder="Commune"><input id="fa_${f.id}" value="${esc(f.arrondissement)}" placeholder="Arrondissement"><input id="fn_${f.id}" value="${esc(f.nom)}" placeholder="Formation sanitaire"><select id="fy_${f.id}">${Object.entries(TYPES).map(([k,v])=>`<option value="${k}"${(f.type||'commune')===k?' selected':''}>${v}</option>`).join('')}</select><button class="s" onclick="fsSave('${f.id}')">Enregistrer</button><button class="s d" onclick="fsDel('${f.id}')">Supprimer</button></td></tr>`).join('')}</table></div>`+(l.length>60?'<small>Seuls les 60 premiers résultats sont affichés : affinez la recherche.</small>':l.length?'':'<small>Aucune formation sanitaire.</small>');
 }
+function typesCard(){return `<div class="card"><h3>Types de formations sanitaires</h3><small>Pour chaque type, cochez les cadrans qui ne le concernent pas, puis listez les actes ou produits à retirer (code ou libellé exact, un par ligne).</small>${TYPL.concat({code:'',nom:'',cadrans:'',exclus:''}).map(t=>{const c=String(t.cadrans).split(',');return `<details><summary>${t.code?esc(t.nom):'Ajouter un type'}</summary><input id="tn_${t.code}" value="${esc(t.nom)}" placeholder="Nom du type">${Object.entries(REC).map(([k,v])=>`<label style="display:block"><input type="checkbox" style="width:auto" class="tc_${t.code}" value="${k}"${c.includes(k)?' checked':''}> ${k}. ${v}</label>`).join('')}<textarea id="tx_${t.code}" rows="4" placeholder="Actes ou produits non proposés">${esc(t.exclus)}</textarea><button class="p" onclick="typeSave('${t.code}')">Enregistrer le type</button>${t.code&&!['commune','arrondissement'].includes(t.code)?`<button class="s d" onclick="typeDel('${t.code}')">Supprimer</button>`:''}</details>`}).join('')}</div>`}
+async function typeSave(code){try{await call('typeSave',{code,nom:$('tn_'+code).value,exclus:$('tx_'+code).value,cadrans:[...document.querySelectorAll('.tc_'+code+':checked')].map(x=>x.value)});await V.fs();msg('Type enregistré',1)}catch(e){msg(e)}}
+async function typeDel(code){if(!confirm('Supprimer ce type ?'))return;try{await call('typeDelete',{code});await V.fs();msg('Type supprimé',1)}catch(e){msg(e)}}
 async function fsAdd(){try{await call('fsAdd',{commune:an.value,arrondissement:aa.value,nom:af.value,type:$('ay').value});await V.fs();msg('Formation sanitaire ajoutée',1)}catch(e){msg(e)}}
 async function fsSave(id){try{await call('fsUpdate',{id,commune:$('fc_'+id).value,arrondissement:$('fa_'+id).value,nom:$('fn_'+id).value,type:$('fy_'+id).value});const q=$('ff').value;await V.fs();$('ff').value=q;drawFs();msg('Modification enregistrée',1)}catch(e){msg(e)}}
 async function fsDel(id){const f=FSL.find(x=>x.id==id);if(!confirm('Supprimer « '+f.nom+' » ?'))return;try{await call('fsDelete',{id});const q=$('ff').value;await V.fs();$('ff').value=q;drawFs();msg('Formation sanitaire supprimée',1)}catch(e){msg(e)}}
@@ -417,6 +424,21 @@ window.addEventListener('appinstalled',()=>$('inst').style.display='none');
 if(/iphone|ipad/i.test(navigator.userAgent)&&!navigator.standalone){$('inst').style.display='flex';$('inst').firstElementChild.textContent='Pour installer : touchez Partager puis « Sur l’écran d’accueil »'}
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 init();
+
+V.analyse=async function(mois){
+ mois=mois||new Date().toISOString().slice(0,7);
+ try{const gest=S.role!=='chef_poste',[r,hi]=await Promise.all([call('analyse',{mois}),gest?call('historique'):[]]);
+ const f=x=>Number(x).toLocaleString('fr-FR'),tab=(e,l)=>l.length?`<div class="wrap"><table><tr>${e.map(x=>`<th>${x}</th>`).join('')}</tr>${l.map(a=>`<tr>${a.map(x=>`<td>${esc(String(x))}</td>`).join('')}</tr>`).join('')}</table></div>`:'<small>Rien à afficher pour ce mois.</small>';
+ const al=hi.filter(x=>String(x.action).includes('prix différent'));
+ $('app').innerHTML=`<div class="card"><input type="month" value="${mois}" onchange="V.analyse(this.value)"></div>
+<div class="card"><h3>Gratuités</h3>${tab(['Campagne','Commune','Centre','Quantité','Valeur (F)'],r.grat.map(g=>[g.campagne,g.commune,g.centre,f(g.qte),f(g.valeur)]))}<p>Total offert : <b>${f(r.grat.reduce((s,g)=>s+g.valeur,0))} F</b></p><small>Valeur calculée au prix actuel du catalogue.</small></div>
+<div class="card"><h3>Comparaison par type de formation sanitaire</h3>${tab(['Type','Centres','Recettes (F)','Dépenses (F)','Recette moyenne par centre (F)'],r.types.map(t=>[t.type,t.nb,f(t.rec),f(t.dep),f(t.moyenne)]))}</div>`+(gest?`<div class="card"><h3>Écarts de prix des ventes hors ligne</h3>${tab(['Date','Caissier','Commune','Détail'],al.map(x=>[x.date,x.par,x.commune,x.detail]))}</div>`:'')}catch(e){msg(e)}
+};
+// Scan du QR code du ticket : photo, lecture sur l'appareil (fonctionne sans Internet)
+function scanner(id){const i=document.createElement('input');i.type='file';i.accept='image/*';i.capture='environment';
+ i.onchange=()=>{const im=new Image();im.onload=()=>{const k=Math.min(1,1200/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;const x=c.getContext('2d');x.drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(im.src);
+  const r=jsQR(x.getImageData(0,0,c.width,c.height).data,c.width,c.height),champ=$(id);if(!r)return msg('QR code illisible : reprenez la photo de plus près');if(!champ)return;champ.value=r.data;id==='pq'?findPat():chercherDossier()};im.src=URL.createObjectURL(i.files[0])};i.click()}
+new MutationObserver(()=>['pq','dq'].forEach(id=>{const c=$(id);if(c&&!$('scan_'+id))c.insertAdjacentHTML('afterend',`<button id="scan_${id}" class="s" onclick="scanner('${id}')">Scanner le ticket</button>`)})).observe(document.body,{childList:true,subtree:true});
 </script>
 </body>
 </html>

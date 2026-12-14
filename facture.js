@@ -40,9 +40,14 @@ function facturePDF(f) {
   if (f.annulee) bandeau('ANNULÉE', 12);
   info('Date', f.date); info('Caissier', f.caissier); info('Service', f.service); info('Patient', f.patientNom);
   const hautCode = y - 1.5, code = String(f.patientCode);
-  ops.push(d => { d.setLineDashPattern([], 0).setLineWidth(0.4).roundedRect(M, hautCode, U, 7, 1.2, 1.2, 'S');
-    font(d, 7); d.text('Code patient', M + 2, hautCode + 4.6); font(d, 10, true); d.setFontSize(9); d.text(code, R - 2, hautCode + 4.8, {align: 'right'}); });
-  y += 10;
+  ops.push(d => { d.setLineDashPattern([], 0).setLineWidth(0.4).roundedRect(M, hautCode, U, 10.5, 1.2, 1.2, 'S');
+    font(d, 6.5); d.text('Code patient', M + U / 2, hautCode + 3.4, {align: 'center'});
+    font(d, 10, true); let t = 10; d.setFontSize(t); while (d.getTextWidth(code) > U - 4 && t > 5) { t -= 0.5; d.setFontSize(t); }   // le code est réduit au besoin pour tenir dans le cadre
+    d.text(code, M + U / 2, hautCode + 8.2, {align: 'center'}); });
+  y += 13.5;
+  if (window.qrcode && code) { const q = qrcode(0, 'M'); q.addData(code); q.make(); const n = q.getModuleCount(), m = 18 / n, haut = y;
+    ops.push(d => { d.setFillColor(0, 0, 0); for (let l = 0; l < n; l++) for (let c = 0; c < n; c++) if (q.isDark(l, c)) d.rect((W - 18) / 2 + c * m, haut + l * m, m, m, 'F'); });
+    y += 21; }
   // Tableau des produits : désignation, quantité, prix unitaire, montant
   const cols = [U - 28, 6, 10.5, 11.5];
   const ligne = (cellules, entete) => {

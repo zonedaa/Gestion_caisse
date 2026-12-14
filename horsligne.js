@@ -179,7 +179,7 @@ const HL = (() => {
     nom = String(nom).trim(); tel = String(tel || '').trim();
     const deja = tel && tousPatients().find(p => p.n === nz(nom) && String(p.tel).trim() === tel);
     if (deja) return { code: deja.code, nom: deja.nom };   // pas de second code pour le même patient
-    const n = await prendre('pat'), d = dateLocale(), code = E.blk.prefixPat + '-' + d.slice(2, 4) + '-' + pad(n, 6);   // COMMUNE-CENTRE-AA-NNNNNN
+    const n = await prendre('pat'), d = dateLocale(), code = E.blk.prefixPat + '-' + pad(n, 6);   // COMMUNE-CENTRE-NNNNNN
     await ajouterOp({ t: 'pat', id: uuid(), code, nom, tel, date: d });
     declencher(); majEtat();
     return { code, nom };

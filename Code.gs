@@ -8,6 +8,8 @@ const RESET_MIN = 60;   // validité du lien « mot de passe oublié » (minutes
 const ADMIN_NOTIF_EMAIL = '';   // facultatif : adresse qui reçoit un e-mail à chaque nouvelle inscription
 
 const SH = {
+  AnciensCodes: ['ancien','nouveau','date'],
+  TypesFS: ['code','nom','cadrans','exclus'],   // réglages par type : cadrans non proposés (« 6 ») ; actes/produits non proposés (un par ligne)
   Utilisateurs: ['id','nom','prenom','tel','role','commune','fs','mdp','statut','token','date'],
   FS: ['id','commune','arrondissement','nom','type'],   // type : 'arrondissement' ou 'commune' (vide = commune)
   Catalogue: ['id','commune','code','libelle','prix','cadran'],
@@ -77,6 +79,7 @@ function ensure() {
       s.setFrozenRows(1);
     }
   });
+  if (!all('TypesFS').length) DEF_TYPES.forEach(t => add('TypesFS', t));
   upd('Utilisateurs', 'role', 'med_commune', {role: 'medchef'}, true);   // rôle supprimé
   if (!all('Utilisateurs').length)
     add('Utilisateurs', {id: uid(), nom: ADMIN_NOM, prenom: ADMIN_PRENOM, role: 'admin', mdp: ADMIN_PW, statut: 'actif', date: today()});
@@ -150,7 +153,7 @@ function doPost(e) {
     return out({ok: true, data: f(p, u)});
   } catch (err) { return out({ok: false, error: String((err && err.message) || err)}); } finally { if (lock) lock.releaseLock(); }
 }
-const LECTURES = ['jour', 'avis', 'notif', 'suivi', 'factures', 'report', 'dashboard', 'patientFind', 'patientHist', 'historique', 'annulations', 'moi'];
+const LECTURES = ['analyse', 'typeList', 'jour', 'avis', 'notif', 'suivi', 'factures', 'report', 'dashboard', 'patientFind', 'patientHist', 'historique', 'annulations', 'moi'];
 function auth(t) {
   const u = t && all('Utilisateurs').find(x => x.token === t && x.statut === 'actif');
   if (!u) throw 'Session expirée, reconnectez-vous';
@@ -171,9 +174,18 @@ function canValidate(v, t) {
   if (v.role === 'chef_poste') return v.fs == t.fs;
   return v.commune == t.commune;
 }
-const typeFs = t => String(t) === 'arrondissement' ? 'arrondissement' : 'commune';   // arrondissement : n'hospitalise pas (mise en observation non facturée) ; commune : hospitalisation facturable
-const HOSPIT = 6;   // cadran « Hospitalisations / Mise en observation »
-const sansHospit = fsId => ((all('FS').find(x => String(x.id) === String(fsId)) || {}).type === 'arrondissement');
+const DEF_TYPES = [{code: 'commune', nom: 'Centre de santé de commune (CSC)', cadrans: '', exclus: ''},
+  {code: 'arrondissement', nom: 'Centre de santé d’arrondissement (CSA)', cadrans: '6', exclus: 'Prescription médicale'}];
+const typesFs = () => { const t = all('TypesFS'); return t.length ? t : DEF_TYPES; };
+function typeFs(v) {   // code, nom ou sigle CSC/CSA -> code du type (commune par défaut)
+  const n = norm(v), t = typesFs().find(x => norm(x.code) === n || norm(x.nom) === n);
+  return t ? String(t.code) : n === 'csa' ? 'arrondissement' : 'commune';
+}
+function nonPropose(fsId) {   // dit si un acte ou produit n'est pas proposé dans cette formation sanitaire
+  const f = all('FS').find(x => String(x.id) === String(fsId)) || {}, code = typeFs(f.type), t = typesFs().find(x => String(x.code) === code) || {};
+  const cads = String(t.cadrans || '').split(',').filter(Boolean).map(Number), ex = new Set(String(t.exclus || '').split('\n').map(norm).filter(Boolean));
+  return c => cads.includes(Number(c.cadran)) || (!!c.code && ex.has(norm(c.code))) || ex.has(norm(c.libelle));
+}
 const cleProd = c => norm(c.code || c.libelle);   // même clé que l'import du catalogue
 const DATE_OK = d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
 function gratuitesActives(commune, d, G) {   // campagnes en cours ce jour-là pour cette commune : clés des produits gratuits
@@ -312,6 +324,23 @@ const A = {
     if (!['actif', 'refuse'].includes(p.statut)) throw 'Statut invalide';
     upd('Utilisateurs', 'id', t.id, {statut: p.statut, token: p.statut === 'actif' ? t.token : ''}); return 'ok';
   },
+  /* ----- Types de formations sanitaires (administrateur) ----- */
+  typeList: () => typesFs(),
+  typeSave: (p, u) => {
+    need(u, ['admin']);
+    const nom = String(p.nom || '').trim(), L = typesFs();
+    if (!nom) throw 'Nom du type obligatoire';
+    if (L.some(t => String(t.code) !== String(p.code) && norm(t.nom) === norm(nom))) throw 'Ce type existe déjà';
+    const o = {nom: nom, cadrans: (p.cadrans || []).map(Number).filter(c => c >= 1 && c <= 12).join(','), exclus: String(p.exclus || '').trim()};
+    if (p.code) upd('TypesFS', 'code', p.code, o); else add('TypesFS', Object.assign({code: 't' + uid()}, o));
+    return 'ok';
+  },
+  typeDelete: (p, u) => {
+    need(u, ['admin']);
+    if (['commune', 'arrondissement'].includes(p.code)) throw 'Les types CSC et CSA ne peuvent pas être supprimés';
+    if (all('FS').some(f => String(f.type) === String(p.code))) throw 'Des formations sanitaires utilisent ce type : changez d’abord leur type';
+    del('TypesFS', 'code', p.code); return 'ok';
+  },
   /* ----- Formations sanitaires ----- */
   fsAdd: (p, u) => {
     need(u, ZONE);
@@ -352,9 +381,9 @@ const A = {
   catList: (p, u) => {
     seedCat();
     const co = ZONE.includes(u.role) ? p.commune : u.commune;   // lecture : tous les rôles concernés
-    const gr = gratuitesActives(co, today()), caissier = u.role === 'commis', sansH = caissier && sansHospit(u.fs);
+    const gr = gratuitesActives(co, today()), caissier = u.role === 'commis', exclu = caissier ? nonPropose(u.fs) : null;
     const marquer = x => { const g = gr.has(cleProd(x)); return g ? Object.assign(x, caissier ? {gratuit: true, prix_normal: x.prix, prix: 0} : {gratuit: true}) : x; };   // le caissier reçoit le prix 0 ; les gestionnaires gardent le vrai prix (indicateur seulement)
-    const garde = x => !(sansH && Number(x.cadran) === HOSPIT);   // formation d'arrondissement : pas d'hospitalisation facturable
+    const garde = x => !(exclu && exclu(x));   // réglages du type de la formation sanitaire
     if (p.type === 'tout') return all('Catalogue').filter(x => x.commune == co && garde(x)).map(x => marquer(Object.assign(x, {src: 'm'}))).concat(all('Actes').filter(x => x.commune == co && garde(x)).map(x => marquer(Object.assign(x, {src: 'a'}))));   // caisse : tout en une fois
     return all(feuilleCat(p)).filter(x => x.commune == co).map(marquer);
   },
@@ -427,12 +456,12 @@ const A = {
     if (deja) return {code: deja.code, nom: deja.nom};   // pas de second code pour le même patient
     const pr = PropertiesService.getScriptProperties(), n = Math.max(Number(pr.getProperty('pat_' + u.fs)) || 0, all('Patients').filter(x => x.fs == u.fs).reduce((m, x) => Math.max(m, parseInt(String(x.code).split('-').pop()) || 0), 0)) + 1, d = today();
     pr.setProperty('pat_' + u.fs, String(n));
-    const code = prefixePatient(u.fs) + '-' + d.slice(2, 4) + '-' + ('00000' + n).slice(-6);
+    const code = prefixePatient(u.fs) + '-' + ('00000' + n).slice(-6);   // COMMUNE-CENTRE-NNNNNN (numéro d'ordre propre au centre, sans l'année)
     add('Patients', {code: code, fs: u.fs, nom: p.nom, tel: p.tel || '', date: d}); return {code: code, nom: p.nom};
   },
   patientFind: (p, u) => {   // dans son périmètre : par code ou nom ; ailleurs dans la zone : par code complet
     need(u, LECTEURS);
-    const q = String(p.q || '').trim(), code = q.toUpperCase(), ids = new Set(scope(u).map(x => String(x.id)));
+    const q = String(p.q || '').trim(), code = codeActuel(q.toUpperCase()), ids = new Set(scope(u).map(x => String(x.id)));
     const noms = voitNoms(u);
     return all('Patients').filter(x => String(x.code).toUpperCase() === code || (ids.has(String(x.fs)) && (String(x.code).toUpperCase().includes(code) || (noms && norm(x.nom).includes(norm(q)))))).slice(0, 8)
       .map(x => noms ? x : {code: x.code, fs: x.fs, date: x.date});   // hors caissier : identifiant seulement (ni nom ni téléphone)
@@ -539,29 +568,29 @@ const A = {
   sync: (p, u) => {   // rejoue, dans l'ordre, les opérations faites hors ligne ; chaque opération peut être rejouée sans créer de doublon
     need(u, ['commis']);
     const ops = Array.isArray(p.ops) ? p.ops.slice(0, 25) : [], res = [], ecarts = [];
-    const cat = ops.some(o => o.t === 'vente') ? all('Catalogue').concat(all('Actes')).filter(x => x.commune == u.commune) : [], G = ops.some(o => o.t === 'vente') ? all('Gratuites') : [], sansH = sansHospit(u.fs);
+    const cat = ops.some(o => o.t === 'vente') ? all('Catalogue').concat(all('Actes')).filter(x => x.commune == u.commune) : [], G = ops.some(o => o.t === 'vente') ? all('Gratuites') : [], exclu = nonPropose(u.fs);
     ops.forEach(o => {
       try {
         let d;
         if (o.t === 'pat') d = syncPatient(o, u);
-        else if (o.t === 'vente') d = syncVente(o, u, cat, ecarts, G, sansH);
+        else if (o.t === 'vente') d = syncVente(o, u, cat, ecarts, G, exclu);
         else if (o.t === 'patAnnul') d = A.patientAnnul({code: o.code}, u);
         else throw 'Opération inconnue';
         res.push({id: o.id, ok: true, data: d});
       } catch (e) { res.push({id: o.id, ok: false, perm: typeof e === 'string', error: String((e && e.message) || e)}); }   // texte = refus définitif ; exception = incident à réessayer
     });
-    if (ecarts.length) tracer(u, u.commune, 'Ventes hors ligne : prix différent du catalogue actuel', ecarts.join('\n'));
+    if (ecarts.length) { tracer(u, u.commune, 'Ventes hors ligne : prix différent du catalogue actuel', ecarts.join('\n')); prevenirEcarts(u, ecarts); }
     return res;
   },
   ops: (p, u) => {
     need(u, ['commis']);
     if (!SERVICES.includes(p.service)) throw 'Choisissez le service demandeur';
-    const rangees = [], lignes = [], lot = uid(), d = today(), cat = all('Catalogue').concat(all('Actes')).filter(x => x.commune == u.commune), gr = gratuitesActives(u.commune, d), sansH = sansHospit(u.fs);   // médicaments, consommables, actes et soins
+    const rangees = [], lignes = [], lot = uid(), d = today(), cat = all('Catalogue').concat(all('Actes')).filter(x => x.commune == u.commune), gr = gratuitesActives(u.commune, d), exclu = nonPropose(u.fs);   // médicaments, consommables, actes et soins
     if (!p.lines || !p.lines.length) throw 'Lot vide';
     let tot = 0;
     p.lines.forEach(l => {
       const c = cat.find(x => x.id == l.id), q = +l.qte; if (!c || !(q > 0)) throw 'Ligne invalide';
-      if (sansH && Number(c.cadran) === HOSPIT) throw 'Cette formation sanitaire d’arrondissement n’hospitalise pas : « ' + c.libelle + ' » n’est pas facturable';
+      if (exclu(c)) throw '« ' + c.libelle + ' » n’est pas proposé dans ce type de formation sanitaire';
       const pu = gr.has(cleProd(c)) ? 0 : Number(c.prix);   // produit offert pendant une campagne de gratuité
       lignes.push({libelle: c.libelle, qte: q, pu: pu}); rangees.push({id: uid(), date: d, fs: u.fs, type: 'recette', cadran: c.cadran, libelle: c.libelle, qte: q, pu: pu, montant: q * pu, patient: p.patient || '', lot: lot, user: fullName(u)}); tot += q * pu;
     });
@@ -623,6 +652,25 @@ const A = {
       mois: mois, jours: Object.values(J).sort((a, b) => b.date.localeCompare(a.date)).map(j => ({date: j.date, centre: j.centre, recette: j.recette,
       patients: Object.keys(j.lots).map(c => ({code: c, nom: voir ? noms[c] || '' : '', fois: j.lots[c].size}))}))};
   },
+  analyse: (p, u) => {   // gratuités offertes (valeur au prix actuel du catalogue) et comparaison par type de FS
+    need(u, STATS);
+    const O = all('Operations'), S = all('Soldes'), G = all('Gratuites'), fs = scope(u), F = Object.fromEntries(fs.map(f => [String(f.id), f]));
+    const prod = new Map(all('Catalogue').concat(all('Actes')).map(x => [x.commune + '|' + norm(x.libelle), x])), grat = {};
+    O.forEach(o => {
+      const f = F[String(o.fs)], d = String(o.date);
+      if (!f || o.type !== 'recette' || Number(o.pu) !== 0 || d.slice(0, 7) !== p.mois) return;
+      const x = prod.get(f.commune + '|' + norm(o.libelle)); if (!x) return;
+      const g = G.find(g => (g.commune === '*' || g.commune === f.commune) && String(g.debut) <= d && d <= String(g.fin) && JSON.parse(g.produits || '[]').some(i => i.k === cleProd(x)));
+      if (!g) return;
+      const k = g.id + '|' + f.id, r = grat[k] = grat[k] || {campagne: g.nom, commune: f.commune, centre: f.nom, qte: 0, valeur: 0};
+      r.qte += Number(o.qte); r.valeur += Number(o.qte) * Number(x.prix);
+    });
+    const types = typesFs().map(t => {
+      const ids = fs.filter(f => typeFs(f.type) === String(t.code)).map(f => String(f.id)), r = ids.length ? calc(ids, p.mois, O, S) : {T13: 0, T30: 0};
+      return {type: t.nom, nb: ids.length, rec: r.T13, dep: r.T30, moyenne: ids.length ? Math.round(r.T13 / ids.length) : 0};
+    }).filter(t => t.nb);
+    return {grat: Object.values(grat), types: types};
+  },
   dashboard: (p, u) => {
     need(u, STATS);
     const O = all('Operations'), S = all('Soldes'), fs = scope(u), ids = fs.map(x => String(x.id));
@@ -642,13 +690,15 @@ function dateValide(d) {   // date de la vente faite hors ligne ; à défaut (ho
 const trouve = (feuille, texte) => T(feuille).createTextFinder(String(texte)).matchEntireCell(true).findNext();
 function syncPatient(o, u) {
   const code = String(o.code || ''), nom = String(o.nom || '').trim();
+  if (codeActuel(code) !== code) return {code: codeActuel(code), deja: true};
   if (!nom) throw 'Nom du patient obligatoire';
   if (code.indexOf(prefixePatient(u.fs) + '-') !== 0 && code.indexOf(prefixe(u.fs) + '-') !== 0 && code.indexOf(u.fs + '-') !== 0) throw 'Code patient invalide';   // anciens formats (FS-HOU-26-00001, FS15-26-00001) toujours acceptés
   if (trouve('Patients', code)) return {code: code, deja: true};   // déjà enregistré lors d'un envoi précédent
   add('Patients', {code: code, fs: u.fs, nom: nom, tel: o.tel || '', date: dateValide(o.date)});
   return {code: code};
 }
-function syncVente(o, u, cat, ecarts, G, sansH) {
+function syncVente(o, u, cat, ecarts, G, exclu) {
+  if (o.patient) o.patient = codeActuel(o.patient);
   const lot = String(o.lot || ''), numero = String(o.numero || ''), lignes = Array.isArray(o.lines) ? o.lines : [];
   if (!/^[A-Za-z0-9-]{6,40}$/.test(lot)) throw 'Lot invalide';
   if (!SERVICES.includes(o.service)) throw 'Service demandeur invalide';
@@ -662,7 +712,7 @@ function syncVente(o, u, cat, ecarts, G, sansH) {
   lignes.forEach(l => {
     const q = +l.qte, pu = +l.pu, cad = parseInt(l.cadran);
     if (!(q > 0) || !(pu >= 0) || !(cad >= 1 && cad <= 12) || !String(l.libelle || '').trim()) throw 'Ligne invalide';
-    if (sansH && cad === HOSPIT) throw 'Formation d’arrondissement : l’hospitalisation n’est pas facturable (' + l.libelle + ')';
+    if (exclu(cat.find(x => x.id == l.id) || l)) throw '« ' + l.libelle + ' » n’est pas proposé dans ce type de formation sanitaire';
     const c = cat.find(x => x.id == l.id), attendu = c ? (gratuitesActives(u.commune, d, G).has(cleProd(c)) ? 0 : Number(c.prix)) : null;
     if (c && attendu !== pu) ecarts.push(numero + ' – ' + l.libelle + ' : vendu ' + pu + ' F, catalogue actuel ' + attendu + ' F');
     rangees.push({id: uid(), date: d, fs: u.fs, type: 'recette', cadran: cad, libelle: String(l.libelle), qte: q, pu: pu, montant: q * pu, patient: o.patient || '', lot: lot, user: fullName(u)});
@@ -707,3 +757,44 @@ function calc(ids, mois, O, S) {
 
 // Facultatif : exécuter une fois pour autoriser l'envoi d'e-mails (mot de passe oublié)
 function testerEnvoi() { MailApp.sendEmail(Session.getActiveUser().getEmail(), 'ComptaFS – test', 'L’envoi d’e-mails est autorisé.'); }
+
+function codeActuel(c) {   // ancien code patient -> nouveau code (tickets imprimés avant la conversion)
+  const x = all('AnciensCodes').find(a => String(a.ancien).toUpperCase() === String(c).toUpperCase());
+  return x ? String(x.nouveau) : c;
+}
+
+function prevenirEcarts(u, ecarts) {   // e-mail aux gestionnaires de la commune et de la zone
+  try {
+    const E = Object.fromEntries(all('Emails').map(x => [String(x.id), x.email]));
+    const dest = all('Utilisateurs').filter(v => v.statut === 'actif' && E[String(v.id)] && (ZS.includes(v.role) || (COMM.includes(v.role) && v.commune === u.commune))).map(v => E[String(v.id)]);
+    if (dest.length) MailApp.sendEmail({to: [...new Set(dest)].join(','), subject: 'ComptaFS – écart de prix (vente hors ligne)', body: fullName(u) + ' (' + u.commune + ')\n\n' + ecarts.join('\n')});
+  } catch (e) { console.error(e); }   // l'envoi d'e-mail ne doit jamais bloquer la synchronisation
+}
+
+function convertirAnciensCodes() {   // à exécuter une fois depuis l'éditeur ; peut être relancée sans risque
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    ensure();
+    const P = all('Patients'), props = PropertiesService.getScriptProperties(), map = new Map(all('AnciensCodes').map(a => [String(a.ancien), String(a.nouveau)]));
+    const dernier = {}, prefixes = {};
+    P.forEach(x => dernier[x.fs] = Math.max(dernier[x.fs] || 0, parseInt(String(x.code).split('-').pop()) || 0));
+    Array.from(map.values()).forEach(c => P.forEach(x => { if (map.get(String(x.code)) === c) dernier[x.fs] = Math.max(dernier[x.fs], parseInt(c.split('-').pop())); }));
+    const nouveaux = [];
+    P.forEach(x => {
+      const old = String(x.code);
+      if (/^[A-Z]+-[A-Z]+\d*-\d{6}$/.test(old) || map.has(old)) return;
+      const n = Math.max(Number(props.getProperty('pat_' + x.fs)) || 0, dernier[x.fs] || 0) + 1;
+      props.setProperty('pat_' + x.fs, String(n));
+      const code = (prefixes[x.fs] = prefixes[x.fs] || prefixePatient(x.fs)) + '-' + ('00000' + n).slice(-6);
+      map.set(old, code); nouveaux.push([old, code, today()]);
+    });
+    const A2 = T('AnciensCodes');   // la correspondance est enregistrée avant tout remplacement
+    if (nouveaux.length) A2.getRange(A2.getLastRow() + 1, 1, nouveaux.length, 3).setNumberFormat('@').setValues(nouveaux);
+    [['Patients', 'code'], ['Operations', 'patient'], ['Factures', 'patient']].forEach(([nom, col]) => {
+      const s = T(nom), n = s.getLastRow() - 1; if (n < 1) return;
+      const r = s.getRange(2, SH[nom].indexOf(col) + 1, n, 1);
+      r.setNumberFormat('@').setValues(r.getValues().map(v => [map.get(String(v[0])) || v[0]]));
+    });
+    console.log(nouveaux.length + ' code(s) converti(s)');
+  } finally { lock.releaseLock(); }
+}

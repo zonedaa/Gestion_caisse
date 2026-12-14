@@ -153,7 +153,7 @@ function doPost(e) {
     return out({ok: true, data: f(p, u)});
   } catch (err) { return out({ok: false, error: String((err && err.message) || err)}); } finally { if (lock) lock.releaseLock(); }
 }
-const LECTURES = ['analyse', 'typeList', 'jour', 'avis', 'notif', 'suivi', 'factures', 'report', 'dashboard', 'patientFind', 'patientHist', 'historique', 'annulations', 'moi'];
+const LECTURES = ['analyse', 'typeList', 'jour', 'avis', 'notif', 'suivi', 'factures', 'report', 'dashboard', 'patientFind', 'patientHist', 'patientDossier', 'historique', 'annulations', 'moi'];
 function auth(t) {
   const u = t && all('Utilisateurs').find(x => x.token === t && x.statut === 'actif');
   if (!u) throw 'Session expirée, reconnectez-vous';
@@ -546,6 +546,21 @@ const A = {
     return all('Operations').filter(o => o.type === 'recette' && p.code && o.patient === p.code && (!p.du || String(o.date) >= p.du) && (!p.au || String(o.date) <= p.au))
       .map(o => ({date: String(o.date), centre: centres[String(o.fs)] || o.fs, libelle: o.libelle, qte: Number(o.qte), pu: Number(o.pu), montant: Number(o.montant)}))
       .sort((a, b) => b.date.localeCompare(a.date));
+  },
+  patientDossier: (p, u) => {   // récapitulatif complet d'un patient (tous centres, toutes années), ouvert par le scan de son QR code
+    need(u, LECTEURS);   // caissiers, chefs de poste, niveau commune et zone sanitaire
+    const code = codeActuel(String(p.code || '').trim().toUpperCase()), pa = all('Patients').find(x => String(x.code).toUpperCase() === code);
+    if (!pa) throw 'Patient introuvable';
+    const centres = Object.fromEntries(all('FS').map(x => [String(x.id), x.nom])), lots = {};
+    const num = Object.fromEntries(all('Factures').filter(x => x.patient === pa.code).map(x => [String(x.lot), x.numero]));
+    all('Operations').filter(o => o.type === 'recette' && o.patient === pa.code).forEach(o => {
+      const g = lots[o.lot] = lots[o.lot] || {date: String(o.date), centre: centres[String(o.fs)] || String(o.fs), numero: num[String(o.lot)] || '', lignes: [], total: 0};
+      g.lignes.push({libelle: o.libelle, qte: Number(o.qte), pu: Number(o.pu), montant: Number(o.montant)}); g.total += Number(o.montant);
+    });
+    const passages = Object.keys(lots).map(k => lots[k]).sort((a, b) => b.date.localeCompare(a.date));
+    const r = {code: pa.code, origine: centres[String(pa.fs)] || '', inscrit: String(pa.date), nbPassages: passages.length, nbCentres: new Set(passages.map(g => g.centre)).size, total: passages.reduce((t, g) => t + g.total, 0), passages: passages};
+    if (voitNoms(u)) { r.nom = pa.nom; r.tel = pa.tel; }   // seul le caissier voit l'identité ; les autres ne voient que l'identifiant
+    return r;
   },
   // ---------- Mode hors ligne du commis ----------
   reserver: (p, u) => {   // numéros de patients et de factures réservés d'avance : utilisables sans connexion, sans risque de doublon

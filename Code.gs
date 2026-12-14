@@ -8,17 +8,18 @@ const RESET_MIN = 60;   // validité du lien « mot de passe oublié » (minutes
 const ADMIN_NOTIF_EMAIL = '';   // facultatif : adresse qui reçoit un e-mail à chaque nouvelle inscription
 
 const SH = {
+  Classeurs: ['fs','ssid','nom','date'],   // un classeur Google Sheet par formation sanitaire (opérations, factures, annulations, services)
   AnciensCodes: ['ancien','nouveau','date'],
   TypesFS: ['code','nom','cadrans','exclus'],   // réglages par type : cadrans non proposés (« 6 ») ; actes/produits non proposés (un par ligne)
   Utilisateurs: ['id','nom','prenom','tel','role','commune','fs','mdp','statut','token','date','signature'],
   FS: ['id','commune','arrondissement','nom','type'],   // type : 'arrondissement' ou 'commune' (vide = commune)
   Catalogue: ['id','commune','code','libelle','prix','cadran'],
   Actes: ['id','commune','code','libelle','prix','cadran','groupe','note'],
-  Patients: ['code','fs','nom','tel','date'],
+  Patients: ['code','fs','nom','tel','date','vus'],   // vus : autres centres où le patient a été servi (pour ouvrir seulement les bons classeurs)
   Operations: ['id','date','fs','type','cadran','libelle','qte','pu','montant','patient','compte','lot','user'],
   Factures: ['numero','lot','fs','date','patient','total','user'],
-  Annulations: ['numero','date','par','motif','total','detail'],
-  Services: ['numero','lot','heure','service'],
+  Annulations: ['numero','date','par','motif','total','detail','fs'],
+  Services: ['numero','lot','heure','service','fs'],
   Historique: ['date','par','commune','action','detail'],
   Emails: ['id','email'],
   Soldes: ['fs','mois','banque_med','banque_fonct','banque_amort','caisse'],
@@ -104,7 +105,70 @@ function prefixePatient(id) {   // COMMUNE(3 lettres)-CENTRE(4 lettres), ex. ABO
   return b + (F.filter(x => base(x) === b).length > 1 ? String(id).replace(/\D/g, '') : '');
 }
 const samePw = (stored, p) => { const s = String(stored); return p !== '' && (isHash(s) ? s === hash(p) : s === p); };
-function all(n) { const v = T(n).getDataRange().getValues(); const h = v.shift(); return v.filter(r => r[0] !== '').map(r => Object.fromEntries(h.map((k, i) => [k, r[i]]))); }
+function lireFeuille(s) { const v = s.getDataRange().getValues(); const h = v.shift(); return v.filter(r => r[0] !== '').map(r => Object.fromEntries(h.map((k, i) => [k, r[i]]))); }
+function all(n) { return lireFeuille(T(n)); }
+
+/* ---------- Un classeur Google Sheet par formation sanitaire ----------
+   Classeur principal : comptes, formations, catalogue, patients, soldes, historique, correspondance « Classeurs ».
+   Classeur de chaque formation : Operations, Factures, Annulations, Services (les données qui grossissent).
+   Une formation sans classeur (pas encore répartie) continue d'utiliser les feuilles du classeur principal. */
+const SHARD = ['Operations', 'Factures', 'Annulations', 'Services'];
+const CACHE = {map: null, ss: {}, num: null};
+function classeurs() { if (!CACHE.map) CACHE.map = Object.fromEntries(all('Classeurs').map(x => [String(x.fs), String(x.ssid)])); return CACHE.map; }
+function ssFs(fs) { const id = classeurs()[String(fs)]; if (!id) return null; return CACHE.ss[id] || (CACHE.ss[id] = SpreadsheetApp.openById(id)); }
+function creerFeuille(ss, n) {
+  const s = ss.insertSheet(n);
+  s.getRange(1, 1, 1, SH[n].length).setValues([SH[n]]).setFontWeight('bold');
+  s.getRange(2, 1, 2000, SH[n].length).setNumberFormat('@'); s.setFrozenRows(1);
+  return s;
+}
+function feuilleFs(n, fs) { const ss = ssFs(fs); return ss ? (ss.getSheetByName(n) || creerFeuille(ss, n)) : T(n); }   // sans classeur : feuille du classeur principal
+function nouveauClasseur(fsId) {   // crée le fichier (sans l'enregistrer) et le range dans un dossier « ComptaFS »
+  const f = all('FS').find(x => String(x.id) === String(fsId));
+  if (!f) throw 'Formation sanitaire introuvable';
+  const ss = SpreadsheetApp.create('ComptaFS – ' + f.commune + ' – ' + f.nom + ' (' + f.id + ')');
+  SHARD.forEach(n => creerFeuille(ss, n));
+  ss.getSheets().filter(x => SHARD.indexOf(x.getName()) < 0).forEach(x => ss.deleteSheet(x));
+  try {
+    const props = PropertiesService.getScriptProperties(); let dos = null;
+    try { dos = props.getProperty('dossier') ? DriveApp.getFolderById(props.getProperty('dossier')) : null; } catch (e) { dos = null; }
+    if (!dos) { dos = DriveApp.createFolder('ComptaFS – classeurs des formations sanitaires'); props.setProperty('dossier', dos.getId()); }
+    DriveApp.getFileById(ss.getId()).moveTo(dos);
+  } catch (e) { console.error(e); }   // le fichier reste dans « Mon Drive » : sans gravité
+  return ss;
+}
+function enregistrerClasseur(fsId, ss) { add('Classeurs', {fs: fsId, ssid: ss.getId(), nom: ss.getName(), date: today()}); CACHE.map = null; }
+function fsDeNumero() { if (!CACHE.num) { CACHE.num = {}; lireFeuille(T('Factures')).forEach(x => CACHE.num[String(x.numero)] = String(x.fs)); } return CACHE.num; }
+const fsDeLigne = (n, o) => String(o.fs || ((n === 'Annulations' || n === 'Services') ? fsDeNumero()[String(o.numero)] : '') || '');   // anciennes lignes sans colonne fs : retrouvées par le numéro de facture
+function allFs(n, ids) {   // lignes des formations demandées (ids : tableau d'identifiants ; absent = toutes), classeur par classeur
+  const F = (ids || all('FS').map(x => String(x.id))).map(String), sel = new Set(F), r = []; let ancien = false;
+  F.forEach(id => {
+    const ss = ssFs(id); if (!ss) { ancien = true; return; }
+    const s = ss.getSheetByName(n); if (s) lireFeuille(s).forEach(o => { if (o.fs === '' || o.fs === undefined) o.fs = id; r.push(o); });
+  });
+  if (ancien) lireFeuille(T(n)).forEach(o => { const f = fsDeLigne(n, o); if (sel.has(f) && !ssFs(f)) { o.fs = f; r.push(o); } });   // formations pas encore réparties
+  return r;
+}
+function addFs(n, fs, o) {   // ajoute une ligne dans le classeur de la formation
+  const s = feuilleFs(n, fs), h = SH[n], r = s.getLastRow() + 1;
+  if (h.indexOf('fs') >= 0 && (o.fs === undefined || o.fs === '')) o.fs = fs;
+  if (r > s.getMaxRows()) s.insertRowsAfter(s.getMaxRows(), 500);
+  s.getRange(r, 1, 1, h.length).setNumberFormat('@').setValues([h.map(k => o[k] === undefined ? '' : String(o[k]))]);
+}
+function donneesPatient(pa) {   // actes et factures d'un patient : classeur du centre d'origine + classeurs des autres centres où il a été servi
+  const code = String(pa.code), ids = [String(pa.fs)].concat(String(pa.vus || '').split(',').filter(Boolean)).filter((x, i, a) => a.indexOf(x) === i), r = {O: [], F: []};
+  ids.forEach(id => { const ss = ssFs(id); if (!ss) return; [['O', 'Operations'], ['F', 'Factures']].forEach(([k, n]) => { const s = ss.getSheetByName(n); if (s) lireFeuille(s).forEach(o => { if (String(o.patient) === code) r[k].push(o); }); }); });
+  [['O', 'Operations'], ['F', 'Factures']].forEach(([k, n]) => lireFeuille(T(n)).forEach(o => { if (String(o.patient) === code && !ssFs(o.fs)) r[k].push(o); }));   // données restées dans le classeur principal
+  return r;
+}
+function noterPassage(code, fs) {   // patient servi hors de son centre d'origine : on retient ce centre pour ouvrir son classeur dans le dossier
+  if (!code || String(code).indexOf(prefixePatient(fs) + '-') === 0) return;
+  const s = T('Patients'), v = s.getDataRange().getValues(), h = v[0], c = h.indexOf('code'), f = h.indexOf('fs'), w = h.indexOf('vus');
+  const i = v.findIndex((x, k) => k && String(x[c]) === String(code));
+  if (i < 1 || String(v[i][f]) === String(fs)) return;
+  const liste = String(v[i][w]).split(',').filter(Boolean); if (liste.indexOf(String(fs)) >= 0) return;
+  liste.push(String(fs)); s.getRange(i + 1, w + 1).setNumberFormat('@').setValue(liste.join(','));
+}
 function add(n, o) {
   const s = T(n), h = SH[n], r = s.getLastRow() + 1;
   if (r > s.getMaxRows()) s.insertRowsAfter(s.getMaxRows(), 500);
@@ -128,8 +192,8 @@ function del(n, key, val) {
   const s = T(n), v = s.getDataRange().getValues(), c = v[0].indexOf(key);
   for (let i = v.length - 1; i >= 1; i--) if (String(v[i][c]) === String(val)) s.deleteRow(i + 1);
 }
-function renommer(n, avant, apres) {   // colonne « user », écrite en une seule fois
-  const s = T(n), c = SH[n].indexOf('user') + 1, last = s.getLastRow();
+function renommer(s, n, avant, apres) {   // colonne « user » d'une feuille, écrite en une seule fois
+  const c = SH[n].indexOf('user') + 1, last = s.getLastRow();
   if (last < 2) return;
   const r = s.getRange(2, c, last - 1, 1), v = r.getValues();
   if (v.some(x => String(x[0]) === avant)) r.setValues(v.map(x => [String(x[0]) === avant ? apres : x[0]]));
@@ -311,7 +375,10 @@ const A = {
     if (change) o.token = '';   // la personne devra se reconnecter
     upd('Utilisateurs', 'id', t.id, o);
     const avant = fullName(t), apres = nom + ' ' + pre;   // ses ventes et opérations suivent le nouveau nom
-    if (avant !== apres) ['Operations', 'Factures'].forEach(n => renommer(n, avant, apres));
+    if (avant !== apres) {   // dans le classeur principal et dans le classeur de chaque formation
+      ['Operations', 'Factures'].forEach(n => renommer(T(n), n, avant, apres));
+      Object.keys(classeurs()).forEach(fs => ['Operations', 'Factures'].forEach(n => renommer(feuilleFs(n, fs), n, avant, apres)));
+    }
     return 'Compte modifié';
   },
   resetPw: (p, u) => {
@@ -353,7 +420,10 @@ const A = {
     const co = String(p.commune || '').trim(), nom = String(p.nom || '').trim(), ex = all('FS');
     if (!co || !nom) throw 'Commune et nom de la formation sanitaire obligatoires';
     if (ex.some(f => norm(f.commune) === norm(co) && norm(f.nom) === norm(nom))) throw 'Cette formation sanitaire existe déjà dans cette commune';
-    add('FS', {id: nextFsId(ex), commune: co, arrondissement: String(p.arrondissement || '').trim(), nom: nom, type: typeFs(p.type)}); return 'ok';
+    const id = nextFsId(ex);
+    add('FS', {id: id, commune: co, arrondissement: String(p.arrondissement || '').trim(), nom: nom, type: typeFs(p.type)});
+    try { enregistrerClasseur(id, nouveauClasseur(id)); } catch (e) { console.error(e); tracer(u, co, 'Classeur de la formation non créé', nom + ' : ' + ((e && e.message) || e) + ' (exécuter repartirClasseurs depuis l\'éditeur)'); }   // à défaut, la formation travaille dans le classeur principal
+    return 'ok';
   },
   fsUpdate: (p, u) => {
     need(u, ZONE);
@@ -364,9 +434,9 @@ const A = {
   fsDelete: (p, u) => {
     need(u, ZONE);
     const used = (n, k) => all(n).some(x => String(x[k]) === String(p.id));
-    if (used('Operations', 'fs') || used('Patients', 'fs') || used('Soldes', 'fs')) throw 'Suppression impossible : des opérations comptables existent pour cette formation sanitaire';
+    if (allFs('Operations', [String(p.id)]).length || used('Patients', 'fs') || used('Soldes', 'fs')) throw 'Suppression impossible : des opérations comptables existent pour cette formation sanitaire';
     if (used('Utilisateurs', 'fs')) throw 'Suppression impossible : des comptes utilisateurs sont rattachés à cette formation sanitaire';
-    del('FS', 'id', p.id); return 'ok';
+    del('Classeurs', 'fs', p.id); del('FS', 'id', p.id); CACHE.map = null; return 'ok';   // le fichier (vide) reste dans Drive
   },
   communeRename: (p, u) => {
     need(u, ZONE);
@@ -474,28 +544,28 @@ const A = {
   },
   jour: (p, u) => {   // ventes du jour dans le périmètre de l'utilisateur
     const ids = new Set(scope(u).map(x => String(x.id))), d = today();
-    return all('Operations').filter(o => o.type === 'recette' && String(o.date) === d && ids.has(String(o.fs))).reduce((s, o) => s + Number(o.montant), 0);
+    return allFs('Operations', Array.from(ids)).filter(o => o.type === 'recette' && String(o.date) === d && ids.has(String(o.fs))).reduce((s, o) => s + Number(o.montant), 0);
   },
   factures: (p, u) => {
     need(u, ANNUL.concat('chef_poste'));
-    const centres = Object.fromEntries(scope(u).map(x => [String(x.id), x])), SIG = Object.fromEntries(all('Utilisateurs').map(v => [fullName(v), String(v.signature || '')])), A = all('Annulations'), S = all('Services'), P = all('Patients'), O = all('Operations');
-    const h = T('Operations').getDataRange().getValues()[0];
-    return all('Factures').filter(x => String(x.fs) in centres && String(x.date) === (p.date || today())).map(x => {
+    const centres = Object.fromEntries(scope(u).map(x => [String(x.id), x])), SIG = Object.fromEntries(all('Utilisateurs').map(v => [fullName(v), String(v.signature || '')])), ids = Object.keys(centres), A = allFs('Annulations', ids), S = allFs('Services', ids), P = all('Patients'), O = allFs('Operations', ids);
+    const h = SH.Operations;
+    return allFs('Factures', ids).filter(x => String(x.fs) in centres && String(x.date) === (p.date || today())).map(x => {
       const a = A.find(y => y.numero === x.numero), s = S.find(y => y.numero === x.numero) || {}, c = centres[String(x.fs)];
       const L = a ? JSON.parse(a.detail || '[]').map(r => ({libelle: r[h.indexOf('libelle')], qte: r[h.indexOf('qte')], pu: r[h.indexOf('pu')]})) : O.filter(o => o.lot === x.lot);
       return {numero: x.numero, centre: c.nom, commune: c.commune, date: String(x.date).split('-').reverse().join('/') + ' ' + (s.heure || ''), service: s.service || '', caissier: x.user, signature: SIG[x.user] || '', patientCode: x.patient, patientNom: voitNoms(u) ? (P.find(y => y.code === x.patient) || {}).nom || '' : '',
         total: Number(x.total), lignes: L.map(l => ({libelle: l.libelle, qte: Number(l.qte), pu: Number(l.pu)})), annulee: a ? 'par ' + a.par + ' le ' + a.date + ' : ' + a.motif : ''};
-    }).reverse();
+    }).reverse().sort((a, b) => b.date.localeCompare(a.date));   // les plus récentes d'abord, même si les formations sont dans des classeurs différents
   },
   annuler: (p, u) => {
     need(u, ANNUL);
-    const f = all('Factures').find(x => x.numero === p.numero);
-    if (!f || !scope(u).some(x => String(x.id) == String(f.fs))) throw 'Facture hors de votre périmètre';
-    if (all('Annulations').some(x => x.numero === f.numero)) throw 'Facture déjà annulée';
+    const f = allFs('Factures', scope(u).map(x => String(x.id))).find(x => x.numero === p.numero);
+    if (!f) throw 'Facture hors de votre périmètre';
+    if (allFs('Annulations', [String(f.fs)]).some(x => x.numero === f.numero)) throw 'Facture déjà annulée';
     const motif = String(p.motif || '').trim(); if (!motif) throw 'Motif obligatoire';
-    const s = T('Operations'), v = s.getDataRange().getValues(), h = v[0], col = h.indexOf('lot');
+    const s = feuilleFs('Operations', f.fs), v = s.getDataRange().getValues(), h = v[0], col = h.indexOf('lot');
     const rangs = v.map((r, i) => i).filter(i => i && String(v[i][col]) === String(f.lot));
-    add('Annulations', {numero: f.numero, date: Utilities.formatDate(new Date(), 'Africa/Lagos', 'yyyy-MM-dd HH:mm'), par: fullName(u), motif: motif, total: f.total, detail: JSON.stringify(rangs.map(i => v[i]))});   // trace conservée
+    addFs('Annulations', f.fs, {numero: f.numero, date: Utilities.formatDate(new Date(), 'Africa/Lagos', 'yyyy-MM-dd HH:mm'), par: fullName(u), motif: motif, total: f.total, detail: JSON.stringify(rangs.map(i => v[i]))});   // trace conservée
     rangs.reverse().forEach(i => s.deleteRow(i + 1));   // sort des recettes et des rapports
     const nb = prevenirAnnulation(f, fullName(u), motif);
     return 'Facture annulée' + (nb < 0 ? ' (le mail n’a pas pu être envoyé)' : nb ? ', mail envoyé à ' + nb + ' destinataire(s)' : ' (aucune adresse mail enregistrée)');
@@ -504,19 +574,19 @@ const A = {
     need(u, ['commis']);
     const s = T('Patients'), v = s.getDataRange().getValues(), c = v[0].indexOf('code'), f = v[0].indexOf('fs');
     const i = v.findIndex((r, k) => k && String(r[c]) === String(p.code) && String(r[f]) === String(u.fs));
-    const servi = all('Operations').some(o => o.patient === p.code) || all('Factures').some(x => x.patient === p.code);
+    const pa = all('Patients').find(x => String(x.code) === String(p.code)), d = pa ? donneesPatient(pa) : {O: [], F: []}, servi = d.O.length > 0 || d.F.length > 0;
     if (i > 0 && !servi) { s.deleteRow(i + 1); return true; }
     return false;
   },
   annulations: (p, u) => {   // rapport d'annulation du mois
     need(u, ANNUL);
-    const centres = Object.fromEntries(scope(u).map(x => [String(x.id), x.nom])), F = all('Factures'), S = all('Services'), P = all('Patients');
-    const h = T('Operations').getDataRange().getValues()[0];
-    return all('Annulations').filter(a => String(a.date).slice(0, 7) === p.mois).map(a => {
+    const centres = Object.fromEntries(scope(u).map(x => [String(x.id), x.nom])), ids = Object.keys(centres), F = allFs('Factures', ids), S = allFs('Services', ids), P = all('Patients');
+    const h = SH.Operations;
+    return allFs('Annulations', ids).filter(a => String(a.date).slice(0, 7) === p.mois).map(a => {
       const f = F.find(x => x.numero === a.numero) || {}, s = S.find(x => x.numero === a.numero) || {};
       return {fs: String(f.fs), numero: a.numero, le: String(a.date), par: a.par, motif: a.motif, total: Number(a.total), centre: centres[String(f.fs)], caissier: f.user, service: s.service || '', vendu: String(f.date) + ' ' + (s.heure || ''),
         patient: f.patient, nom: voitNoms(u) ? (P.find(x => x.code === f.patient) || {}).nom || '' : '', lignes: JSON.parse(a.detail || '[]').map(r => ({libelle: r[h.indexOf('libelle')], qte: Number(r[h.indexOf('qte')]), pu: Number(r[h.indexOf('pu')]), montant: Number(r[h.indexOf('montant')])}))};
-    }).filter(x => x.fs in centres).reverse();
+    }).filter(x => x.fs in centres).reverse().sort((a, b) => b.le.localeCompare(a.le));
   },
   catEdit: (p, u) => {
     need(u, GEST);
@@ -533,17 +603,18 @@ const A = {
     return all('Historique').filter(x => coms.has(x.commune)).slice(-50).reverse();
   },
   avis: (p, u) => {   // annulations récentes qui concernent l'utilisateur
-    const ids = new Set(scope(u).map(x => String(x.id))), F = all('Factures'), limite = Date.now() - 3 * 864e5;
-    return all('Annulations').filter(a => {
+    const ids = new Set(scope(u).map(x => String(x.id))), F = allFs('Factures', Array.from(ids)), limite = Date.now() - 3 * 864e5;
+    return allFs('Annulations', Array.from(ids)).filter(a => {
       const f = F.find(x => x.numero === a.numero);
       if (!f || new Date(String(a.date).slice(0, 10)).getTime() < limite) return false;
       return u.role === 'commis' ? f.user === fullName(u) : ids.has(String(f.fs));
-    }).map(a => ({numero: a.numero, le: String(a.date), par: a.par, motif: a.motif})).slice(-5);
+    }).map(a => ({numero: a.numero, le: String(a.date), par: a.par, motif: a.motif})).sort((a, b) => a.le.localeCompare(b.le)).slice(-5);
   },
   patientHist: (p, u) => {   // actes reçus par un patient, tous centres de la zone, sur une période
     need(u, LECTEURS);
     const centres = Object.fromEntries(all('FS').map(x => [String(x.id), x.nom]));
-    return all('Operations').filter(o => o.type === 'recette' && p.code && o.patient === p.code && (!p.du || String(o.date) >= p.du) && (!p.au || String(o.date) <= p.au))
+    const code = codeActuel(String(p.code || '').trim()), pa = all('Patients').find(x => String(x.code) === code);
+    return (pa ? donneesPatient(pa).O : []).filter(o => o.type === 'recette' && (!p.du || String(o.date) >= p.du) && (!p.au || String(o.date) <= p.au))
       .map(o => ({date: String(o.date), centre: centres[String(o.fs)] || o.fs, libelle: o.libelle, qte: Number(o.qte), pu: Number(o.pu), montant: Number(o.montant)}))
       .sort((a, b) => b.date.localeCompare(a.date));
   },
@@ -552,8 +623,8 @@ const A = {
     const code = codeActuel(String(p.code || '').trim().toUpperCase()), pa = all('Patients').find(x => String(x.code).toUpperCase() === code);
     if (!pa) throw 'Patient introuvable';
     const centres = Object.fromEntries(all('FS').map(x => [String(x.id), x.nom])), lots = {};
-    const num = Object.fromEntries(all('Factures').filter(x => x.patient === pa.code).map(x => [String(x.lot), x.numero]));
-    all('Operations').filter(o => o.type === 'recette' && o.patient === pa.code).forEach(o => {
+    const dp = donneesPatient(pa), num = Object.fromEntries(dp.F.map(x => [String(x.lot), x.numero]));
+    dp.O.filter(o => o.type === 'recette').forEach(o => {
       const g = lots[o.lot] = lots[o.lot] || {date: String(o.date), centre: centres[String(o.fs)] || String(o.fs), numero: num[String(o.lot)] || '', lignes: [], total: 0};
       g.lignes.push({libelle: o.libelle, qte: Number(o.qte), pu: Number(o.pu), montant: Number(o.montant)}); g.total += Number(o.montant);
     });
@@ -573,7 +644,7 @@ const A = {
       props.setProperty(cle, String(dernier + nP));
     }
     if (nF) {
-      const cle = 'num_' + u.fs, dernier = Number(props.getProperty(cle)) || all('Factures').filter(x => x.fs == u.fs).reduce((m, x) => Math.max(m, parseInt(String(x.numero).split('-').pop()) || 0), 0);
+      const cle = 'num_' + u.fs, dernier = Number(props.getProperty(cle)) || allFs('Factures', [String(u.fs)]).reduce((m, x) => Math.max(m, parseInt(String(x.numero).split('-').pop()) || 0), 0);
       for (let i = 1; i <= nF; i++) r.fac.push(dernier + i);
       props.setProperty(cle, String(dernier + nF));
     }
@@ -616,29 +687,30 @@ const A = {
       lignes.push({libelle: c.libelle, qte: q, pu: pu}); rangees.push({id: uid(), date: d, fs: u.fs, type: 'recette', cadran: c.cadran, libelle: c.libelle, qte: q, pu: pu, montant: q * pu, patient: p.patient || '', lot: lot, user: fullName(u)}); tot += q * pu;
     });
     if (!(Number(p.recu) >= tot)) throw 'Paiement non encaissé : saisissez le montant remis (au moins ' + tot + ' F)';
-    const s = T('Operations'), debut = s.getLastRow() + 1, fin = debut + rangees.length - 1;   // toutes les lignes en une seule écriture
+    const s = feuilleFs('Operations', u.fs), debut = s.getLastRow() + 1, fin = debut + rangees.length - 1;   // toutes les lignes en une seule écriture
     if (fin > s.getMaxRows()) s.insertRowsAfter(s.getMaxRows(), 500);
     s.getRange(debut, 1, rangees.length, SH.Operations.length).setNumberFormat('@').setValues(rangees.map(o => SH.Operations.map(k => String(o[k]))));
     const f = all('FS').find(x => String(x.id) == String(u.fs)) || {}, pa = all('Patients').find(x => x.code == p.patient) || {};
     const props = PropertiesService.getScriptProperties(), cle = 'num_' + u.fs;   // compteur du centre, sans relire toutes les factures
-    const dernier = Number(props.getProperty(cle)) || all('Factures').filter(x => x.fs == u.fs).reduce((m, x) => Math.max(m, parseInt(String(x.numero).split('-').pop()) || 0), 0);
+    const dernier = Number(props.getProperty(cle)) || allFs('Factures', [String(u.fs)]).reduce((m, x) => Math.max(m, parseInt(String(x.numero).split('-').pop()) || 0), 0);
     const rang = dernier + 1; props.setProperty(cle, String(rang));
     const numero = prefixe(u.fs) + '-' + ('00000' + rang).slice(-6);
-    add('Factures', {numero: numero, lot: lot, fs: u.fs, date: d, patient: p.patient || '', total: tot, user: fullName(u)});
-    add('Services', {numero: numero, lot: lot, heure: Utilities.formatDate(new Date(), 'Africa/Lagos', 'HH:mm'), service: p.service});
+    addFs('Factures', u.fs, {numero: numero, lot: lot, fs: u.fs, date: d, patient: p.patient || '', total: tot, user: fullName(u)});
+    addFs('Services', u.fs, {numero: numero, lot: lot, heure: Utilities.formatDate(new Date(), 'Africa/Lagos', 'HH:mm'), service: p.service});
+    noterPassage(p.patient, u.fs);
     return {service: p.service, numero: numero, lot: lot, total: tot, lignes: lignes, date: Utilities.formatDate(new Date(), 'Africa/Lagos', 'dd/MM/yyyy HH:mm'), caissier: fullName(u), signature: String(u.signature || ''), centre: f.nom || '', commune: f.commune || '', patientCode: p.patient || '', patientNom: pa.nom || ''};
   },
   depense: (p, u) => {
     need(u, ['chef_poste']); const m = +p.montant, c = +p.cadran;
     if (!(m > 0) || !((c >= 14 && c <= 25) || c === 27 || c === 28)) throw 'Dépense invalide';
-    if (m > calc([String(u.fs)], today().slice(0, 7), all('Operations'), all('Soldes')).fin.caisse) throw 'Montant supérieur à la caisse disponible';
-    add('Operations', {id: uid(), date: today(), fs: u.fs, type: 'depense', cadran: c, libelle: p.libelle || '', qte: 1, pu: m, montant: m, lot: uid(), user: fullName(u)}); return 'ok';
+    if (m > calc([String(u.fs)], today().slice(0, 7), allFs('Operations', [String(u.fs)]), all('Soldes')).fin.caisse) throw 'Montant supérieur à la caisse disponible';
+    addFs('Operations', u.fs, {id: uid(), date: today(), fs: u.fs, type: 'depense', cadran: c, libelle: p.libelle || '', qte: 1, pu: m, montant: m, lot: uid(), user: fullName(u)}); return 'ok';
   },
   versement: (p, u) => {
     need(u, ['chef_poste']); const m = +p.montant;
     if (!(m > 0) || !['med', 'fonct', 'amort'].includes(p.compte)) throw 'Versement invalide';
-    if (m > calc([String(u.fs)], today().slice(0, 7), all('Operations'), all('Soldes')).fin.caisse) throw 'Montant supérieur à la caisse disponible';
-    add('Operations', {id: uid(), date: today(), fs: u.fs, type: 'versement', libelle: 'Versement en banque', qte: 1, pu: m, montant: m, compte: p.compte, lot: uid(), user: fullName(u)}); return 'ok';
+    if (m > calc([String(u.fs)], today().slice(0, 7), allFs('Operations', [String(u.fs)]), all('Soldes')).fin.caisse) throw 'Montant supérieur à la caisse disponible';
+    addFs('Operations', u.fs, {id: uid(), date: today(), fs: u.fs, type: 'versement', libelle: 'Versement en banque', qte: 1, pu: m, montant: m, compte: p.compte, lot: uid(), user: fullName(u)}); return 'ok';
   },
   soldeInit: (p, u) => {
     need(u, ['chef_poste']);
@@ -649,15 +721,15 @@ const A = {
     need(u, STATS);
     const ids = scope(u).map(x => String(x.id)).filter(i => i === String(p.fs));   // un A12a par formation, jamais de synthèse
     if (!ids.length) throw 'Aucune formation sanitaire dans votre périmètre';
-    return calc(ids, p.mois, all('Operations'), all('Soldes'));
+    return calc(ids, p.mois, allFs('Operations', ids), all('Soldes'));
   },
   suivi: (p, u) => {   // 12 mois d'une année + point journalier du mois choisi
     need(u, STATS);
     const centres = Object.fromEntries(scope(u).filter(x => !p.fs || p.fs === 'all' || String(x.id) === String(p.fs)).map(x => [String(x.id), x.nom]));
-    const noms = Object.fromEntries(all('Patients').map(x => [x.code, x.nom])), an = String(p.mois).slice(0, 4);
+    const idsC = Object.keys(centres), noms = Object.fromEntries(all('Patients').map(x => [x.code, x.nom])), an = String(p.mois).slice(0, 4);
     const mois = Array.from({length: 12}, () => ({rec: 0, dep: 0})), J = {}, E = {};
-    const sv = Object.fromEntries(all('Services').map(x => [x.lot, x.service]));
-    all('Operations').forEach(o => {
+    const sv = Object.fromEntries(allFs('Services', idsC).map(x => [x.lot, x.service]));
+    allFs('Operations', idsC).forEach(o => {
       const d = String(o.date), fs = String(o.fs);
       if (!(fs in centres) || d.slice(0, 4) !== an || !['recette', 'depense'].includes(o.type)) return;
       mois[+d.slice(5, 7) - 1][o.type === 'recette' ? 'rec' : 'dep'] += Number(o.montant);
@@ -675,7 +747,7 @@ const A = {
   },
   analyse: (p, u) => {   // gratuités offertes (valeur au prix actuel du catalogue) et comparaison par type de FS
     need(u, STATS);
-    const O = all('Operations'), S = all('Soldes'), G = all('Gratuites'), fs = scope(u), F = Object.fromEntries(fs.map(f => [String(f.id), f]));
+    const S = all('Soldes'), G = all('Gratuites'), fs = scope(u), F = Object.fromEntries(fs.map(f => [String(f.id), f])), O = allFs('Operations', fs.map(f => String(f.id)));
     const prod = new Map(all('Catalogue').concat(all('Actes')).map(x => [x.commune + '|' + norm(x.libelle), x])), grat = {};
     O.forEach(o => {
       const f = F[String(o.fs)], d = String(o.date);
@@ -694,7 +766,7 @@ const A = {
   },
   dashboard: (p, u) => {
     need(u, STATS);
-    const O = all('Operations'), S = all('Soldes'), fs = scope(u), ids = fs.map(x => String(x.id));
+    const S = all('Soldes'), fs = scope(u), ids = fs.map(x => String(x.id)), O = allFs('Operations', ids);
     const rows = fs.map(f => { const r = calc([String(f.id)], p.mois, O, S); return {fs: f.nom, commune: f.commune, rec: r.T13, dep: r.T30, vers: r.TV, caisse: r.fin.caisse}; });
     const trend = []; let [y, m] = p.mois.split('-').map(Number);
     for (let i = 0; i < 6; i++) { const k = y + '-' + ('0' + m).slice(-2), r = calc(ids, k, O, S); trend.unshift({mois: k, rec: r.T13, dep: r.T30}); if (--m < 1) { m = 12; y--; } }
@@ -708,7 +780,7 @@ function dateValide(d) {   // date de la vente faite hors ligne ; à défaut (ho
   if (!/^\d{4}-\d{2}-\d{2}$/.test(x) || x > t) return t;
   return x < Utilities.formatDate(new Date(Date.now() - 100 * 86400000), 'Africa/Lagos', 'yyyy-MM-dd') ? t : x;
 }
-const trouve = (feuille, texte) => T(feuille).createTextFinder(String(texte)).matchEntireCell(true).findNext();
+const trouve = (feuille, texte, fs) => (SHARD.indexOf(feuille) >= 0 ? feuilleFs(feuille, fs) : T(feuille)).createTextFinder(String(texte)).matchEntireCell(true).findNext();
 function syncPatient(o, u) {
   const code = String(o.code || ''), nom = String(o.nom || '').trim();
   if (codeActuel(code) !== code) return {code: codeActuel(code), deja: true};
@@ -725,9 +797,9 @@ function syncVente(o, u, cat, ecarts, G, exclu) {
   if (!SERVICES.includes(o.service)) throw 'Service demandeur invalide';
   if (!lignes.length) throw 'Lot vide';
   if (!/^FS-[A-Z]+\d*-\d{6}$/.test(numero)) throw 'Numéro de facture invalide';
-  const f = trouve('Factures', lot);
-  if (f) return {numero: String(T('Factures').getRange(f.getRow(), 1).getValue()), deja: true};   // déjà enregistrée lors d'un envoi précédent
-  if (trouve('Factures', numero)) throw 'Numéro de facture déjà utilisé : ' + numero;
+  const f = trouve('Factures', lot, u.fs);
+  if (f) return {numero: String(feuilleFs('Factures', u.fs).getRange(f.getRow(), 1).getValue()), deja: true};   // déjà enregistrée lors d'un envoi précédent
+  if (trouve('Factures', numero, u.fs)) throw 'Numéro de facture déjà utilisé : ' + numero;
   const d = dateValide(o.date), rangees = [];
   let tot = 0;
   lignes.forEach(l => {
@@ -740,13 +812,14 @@ function syncVente(o, u, cat, ecarts, G, exclu) {
     tot += q * pu;
   });
   if (!(Number(o.recu) >= tot)) throw 'Paiement non encaissé : montant remis insuffisant';
-  const s = T('Operations'), orphelines = s.createTextFinder(lot).matchEntireCell(true).findAll();   // lignes d'un envoi interrompu avant la facture
+  const s = feuilleFs('Operations', u.fs), orphelines = s.createTextFinder(lot).matchEntireCell(true).findAll();   // lignes d'un envoi interrompu avant la facture
   orphelines.map(r => r.getRow()).sort((a, b) => b - a).forEach(r => s.deleteRow(r));
   const debut = s.getLastRow() + 1, fin = debut + rangees.length - 1;
   if (fin > s.getMaxRows()) s.insertRowsAfter(s.getMaxRows(), 500);
   s.getRange(debut, 1, rangees.length, SH.Operations.length).setNumberFormat('@').setValues(rangees.map(r => SH.Operations.map(k => String(r[k]))));
-  add('Factures', {numero: numero, lot: lot, fs: u.fs, date: d, patient: o.patient || '', total: tot, user: fullName(u)});   // écrite en dernier : elle valide l'envoi
-  add('Services', {numero: numero, lot: lot, heure: /^\d{2}:\d{2}$/.test(String(o.heure)) ? o.heure : '00:00', service: o.service});
+  addFs('Services', u.fs, {numero: numero, lot: lot, heure: /^\d{2}:\d{2}$/.test(String(o.heure)) ? o.heure : '00:00', service: o.service});
+  addFs('Factures', u.fs, {numero: numero, lot: lot, fs: u.fs, date: d, patient: o.patient || '', total: tot, user: fullName(u)});   // écrite en dernier : elle valide l'envoi
+  noterPassage(o.patient, u.fs);
   return {numero: numero, total: tot};
 }
 
@@ -811,11 +884,60 @@ function convertirAnciensCodes() {   // à exécuter une fois depuis l'éditeur 
     });
     const A2 = T('AnciensCodes');   // la correspondance est enregistrée avant tout remplacement
     if (nouveaux.length) A2.getRange(A2.getLastRow() + 1, 1, nouveaux.length, 3).setNumberFormat('@').setValues(nouveaux);
-    [['Patients', 'code'], ['Operations', 'patient'], ['Factures', 'patient']].forEach(([nom, col]) => {
-      const s = T(nom), n = s.getLastRow() - 1; if (n < 1) return;
+    const feuilles = [[T('Patients'), 'Patients', 'code'], [T('Operations'), 'Operations', 'patient'], [T('Factures'), 'Factures', 'patient']];
+    Object.keys(classeurs()).forEach(fs => { feuilles.push([feuilleFs('Operations', fs), 'Operations', 'patient'], [feuilleFs('Factures', fs), 'Factures', 'patient']); });
+    feuilles.forEach(([s, nom, col]) => {
+      const n = s.getLastRow() - 1; if (n < 1) return;
       const r = s.getRange(2, SH[nom].indexOf(col) + 1, n, 1);
       r.setNumberFormat('@').setValues(r.getValues().map(v => [map.get(String(v[0])) || v[0]]));
     });
     console.log(nouveaux.length + ' code(s) converti(s)');
+  } finally { lock.releaseLock(); }
+}
+
+/* À exécuter UNE FOIS depuis l'éditeur Apps Script (après avoir fait une copie du Google Sheet) :
+   crée un classeur Google Sheet par formation sanitaire et y déplace ses opérations, factures, annulations et services.
+   - Les anciennes feuilles sont conservées sous le nom « Operations_avant_repartition_... » (à supprimer quand tout est vérifié).
+   - Peut être relancée : elle reprend avec les formations qui n'ont pas encore de classeur (limite d'exécution de 6 minutes). */
+function repartirClasseurs() {
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  const debut = Date.now(); let faits = 0, restant = 0;
+  try {
+    ensure(); CACHE.map = null; CACHE.num = null;
+    const F = all('FS').map(x => String(x.id)), L = {};
+    SHARD.forEach(n => { L[n] = lireFeuille(T(n)); L[n].forEach(o => { o.fs = fsDeLigne(n, o); }); });
+    // 1) centres où chaque patient a été servi (colonne « vus »), calculés avant tout déplacement
+    const vu = {};
+    L.Operations.forEach(o => { if (o.patient && o.fs) (vu[String(o.patient)] = vu[String(o.patient)] || new Set()).add(String(o.fs)); });
+    const P = T('Patients'), pv = P.getDataRange().getValues(), h = pv[0], c = h.indexOf('code'), f = h.indexOf('fs'), w = h.indexOf('vus');
+    if (pv.length > 1) {
+      const col = pv.slice(1).map(r => { const a = new Set(String(r[w]).split(',').filter(Boolean)); (vu[String(r[c])] || new Set()).forEach(x => { if (x !== String(r[f])) a.add(x); }); return [Array.from(a).join(',')]; });
+      P.getRange(2, w + 1, col.length, 1).setNumberFormat('@').setValues(col);
+    }
+    // 2) un classeur par formation : copie, vérification, puis enregistrement
+    F.forEach(id => {
+      if (classeurs()[id]) return;
+      if (Date.now() - debut > 240000) { restant++; return; }
+      const ss = nouveauClasseur(id);
+      SHARD.forEach(n => {
+        const rows = L[n].filter(o => o.fs === id).map(o => SH[n].map(k => String(o[k] === undefined || o[k] === null ? '' : o[k])));
+        if (!rows.length) return;
+        const s = ss.getSheetByName(n);
+        if (rows.length + 1 > s.getMaxRows()) s.insertRowsAfter(s.getMaxRows(), rows.length + 1 - s.getMaxRows());
+        for (let i = 0; i < rows.length; i += 20000) { const part = rows.slice(i, i + 20000); s.getRange(2 + i, 1, part.length, SH[n].length).setNumberFormat('@').setValues(part); }
+        if (s.getLastRow() - 1 !== rows.length) throw 'Copie incomplète (' + id + ' / ' + n + ') : relancez repartirClasseurs';
+      });
+      enregistrerClasseur(id, ss); faits++;
+    });
+    // 3) classeur principal : on garde l'ancienne feuille (sauvegarde) et on n'y remet que les lignes des formations pas encore réparties
+    const stamp = Utilities.formatDate(new Date(), 'Africa/Lagos', 'yyMMddHHmm');
+    SHARD.forEach(n => {
+      const garde = L[n].filter(o => !classeurs()[o.fs]);
+      if (garde.length === L[n].length) return;
+      T(n).setName(n + '_avant_repartition_' + stamp); ensure(); rewrite(n, garde);
+    });
+    CACHE.map = null; CACHE.num = null;
+    const msg = faits + ' classeur(s) créé(s)' + (restant ? ' ; ' + restant + ' formation(s) restent à traiter : relancez repartirClasseurs' : ' ; toutes les formations ont leur classeur');
+    console.log(msg); return msg;
   } finally { lock.releaseLock(); }
 }

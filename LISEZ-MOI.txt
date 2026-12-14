@@ -98,3 +98,42 @@ Coller Code.gs, Nouvelle version du déploiement ; envoyer tout le dossier githu
 - « Scanner le ticket » (Caisse) : un caissier d'un AUTRE centre scanne le ticket ; le patient est sélectionné avec le MÊME identifiant ;
   la vente est enregistrée dans le centre et le compte de ce caissier. Le bouton « Dossier du patient » montre le récapitulatif.
 - Hors ligne : le dossier complet et le patient d'un autre centre demandent Internet (les patients de son propre centre restent disponibles).
+
+
+==================== MISE A JOUR : UN CLASSEUR GOOGLE SHEET PAR FORMATION SANITAIRE ====================
+Pourquoi : un seul classeur grossit sans fin (limite de 10 millions de cellules, et chaque consultation relit toute la feuille des
+opérations : l'application ralentit avec les années). Désormais les données qui grossissent sont réparties par formation sanitaire.
+
+Organisation
+- Classeur principal (celui que vous avez déjà) : comptes, formations sanitaires, catalogue, actes, gratuités, patients, soldes,
+  historique et la nouvelle feuille « Classeurs » (correspondance formation -> fichier).
+- Un classeur par formation sanitaire, nommé « ComptaFS – Commune – Nom (FSn) », rangé dans le dossier Drive
+  « ComptaFS – classeurs des formations sanitaires » : feuilles Operations, Factures, Annulations, Services.
+- Une requête sur un centre n'ouvre que le classeur de ce centre ; une requête sur une commune ou la zone ouvre les classeurs concernés.
+- Le dossier d'un patient n'ouvre que le classeur de son centre d'origine et ceux des centres où il a été servi
+  (nouvelle colonne « vus » de la feuille Patients, remplie automatiquement).
+- Toute NOUVELLE formation sanitaire reçoit son classeur à sa création (Administrateur / zone sanitaire > Etablissements).
+
+Mise en service (dans cet ordre)
+1) FAIRE UNE COPIE du Google Sheet (Fichier > Créer une copie) : sauvegarde de précaution.
+2) Coller Code.gs, enregistrer, puis Déployer > Gérer les déploiements > crayon > Nouvelle version > Déployer.
+   Les feuilles existantes reçoivent seules les nouvelles colonnes (Patients : vus ; Annulations et Services : fs) sans perte de données.
+3) Dans l'éditeur Apps Script, choisir la fonction « repartirClasseurs » puis Exécuter. Google demande une nouvelle autorisation
+   (accès à Drive et aux feuilles de calcul) : l'accepter. La fonction crée un classeur par formation, y copie ses données et vérifie
+   le nombre de lignes avant de l'enregistrer.
+   - Si le message dit qu'il reste des formations à traiter (limite de 6 minutes), relancer la fonction : elle reprend où elle s'est arrêtée.
+   - Pendant la migration, l'application continue de fonctionner (les formations non encore réparties restent lues dans le classeur
+     principal). Le mieux reste de la lancer en dehors des heures de caisse.
+4) Vérifier (ventes du jour, factures, dossier d'un patient, rapports). Les anciennes feuilles du classeur principal sont CONSERVEES
+   sous les noms « Operations_avant_repartition_... », « Factures_avant_repartition_... », etc. : les supprimer seulement quand tout est vérifié.
+5) Envoyer le dossier github/ comme d'habitude (l'application elle-même est inchangée).
+
+À savoir
+- Les fichiers appartiennent au compte Google qui a déployé le script : ne pas les supprimer ni les renommer à la main
+  (la feuille « Classeurs » les retrouve par leur identifiant, pas par leur nom).
+- Les caissiers hors ligne ne voient aucun changement. Les numéros de factures et de patients sont inchangés.
+- Les états zone sanitaire / commune (tableau de bord, analyse, suivi) ouvrent plusieurs classeurs : un peu plus lents quand il y a
+  beaucoup de formations, mais ils ne ralentissent plus avec les années comme le faisait un classeur unique.
+- Si la création du classeur d'une nouvelle formation échoue (autorisation Drive), la formation travaille provisoirement dans le
+  classeur principal et un message apparaît dans l'Historique ; exécuter repartirClasseurs pour lui créer son classeur.
+- Supprimer une formation sanitaire n'est toujours possible que si elle n'a aucune opération.

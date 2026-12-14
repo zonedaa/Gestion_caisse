@@ -1,5 +1,5 @@
 // ComptaFS – fonctionne sans Internet : l'application est gardée sur l'appareil et se met à jour en arrière-plan
-const C='comptafs-v38',F=['./','./index.html','./horsligne.js','./jspdf.umd.min.js','./facture.js','./a12a.js','./excel.js','./a12a.png','./manifest.json','./icon-192.png','./icon-512.png','./logo.png','./favicon.png','./apple-touch-icon.png'];
+const C='comptafs-v40',F=['./','./index.html','./horsligne.js','./jspdf.umd.min.js','./facture.js','./a12a.js','./excel.js','./a12a.png','./manifest.json','./icon-192.png','./icon-512.png','./logo.png','./favicon.png','./apple-touch-icon.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>Promise.all(F.map(u=>c.add(new Request(u,{cache:'reload'})).catch(()=>{})))));self.skipWaiting()});
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>clients.claim())));
 self.addEventListener('fetch',e=>{

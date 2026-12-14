@@ -68,7 +68,7 @@ const HL = (() => {
   async function prendre(type) {
     const r = await modifier(cle('blk'), b => {
       b = b || { prefix: '', pat: [], fac: [] };
-      if (!b.prefix || !b[type].length) throw type === 'fac' ? MSG_FAC : MSG_PAT;
+      if (!b.prefix || (type === 'pat' && !b.prefixPat) || !b[type].length) throw type === 'fac' ? MSG_FAC : MSG_PAT;
       const n = b[type].shift(); return { v: b, r: { n, b: copie(b) } };
     });
     E.blk = r.b; return r.n;
@@ -76,9 +76,9 @@ const HL = (() => {
   async function reserver() {
     if (!E) return;
     const nP = E.blk.pat.length, nF = E.blk.fac.length;
-    if (E.blk.prefix && nP >= SEUIL && nF >= SEUIL) return;
+    if (E.blk.prefix && E.blk.prefixPat && nP >= SEUIL && nF >= SEUIL) return;
     const r = await call('reserver', { nPat: nP < SEUIL ? BLOC : 0, nFac: nF < SEUIL ? BLOC : 0 });
-    E.blk = await modifier(cle('blk'), b => { b = b || { prefix: '', pat: [], fac: [] }; b.prefix = r.prefix; b.pat = b.pat.concat(r.pat); b.fac = b.fac.concat(r.fac); return { v: b, r: copie(b) }; });
+    E.blk = await modifier(cle('blk'), b => { b = b || { prefix: '', pat: [], fac: [] }; b.prefix = r.prefix; b.prefixPat = r.prefixPat; b.pat = b.pat.concat(r.pat); b.fac = b.fac.concat(r.fac); return { v: b, r: copie(b) }; });
   }
 
   /* ---------- File d'envoi ---------- */
@@ -179,7 +179,7 @@ const HL = (() => {
     nom = String(nom).trim(); tel = String(tel || '').trim();
     const deja = tel && tousPatients().find(p => p.n === nz(nom) && String(p.tel).trim() === tel);
     if (deja) return { code: deja.code, nom: deja.nom };   // pas de second code pour le même patient
-    const n = await prendre('pat'), d = dateLocale(), code = E.blk.prefix + '-' + d.slice(2, 4) + '-' + pad(n, 5);   // FS-INITIALES-AA-NNNNN, comme les numéros de facture
+    const n = await prendre('pat'), d = dateLocale(), code = E.blk.prefixPat + '-' + d.slice(2, 4) + '-' + pad(n, 6);   // COMMUNE-CENTRE-AA-NNNNNN
     await ajouterOp({ t: 'pat', id: uuid(), code, nom, tel, date: d });
     declencher(); majEtat();
     return { code, nom };
@@ -222,7 +222,7 @@ const HL = (() => {
     const e = document.getElementById('etat'); if (!e) return;
     if (!E) { e.innerHTML = ''; return; }
     const n = aEnvoyer().length, b = bloquees().length, hors = E.horsLigne || !navigator.onLine;
-    const pret = !!(E.meta.majCat && E.blk.prefix && E.blk.fac.length && E.blk.pat.length), patsOk = !!E.meta.majPats;
+    const pret = !!(E.meta.majCat && E.blk.prefix && E.blk.prefixPat && E.blk.fac.length && E.blk.pat.length), patsOk = !!E.meta.majPats;
     e.className = b || E.erreur ? 'alerte' : hors || !pret ? 'hors' : 'ok0';
     e.innerHTML = `<span>${hors ? '📴 Hors ligne' : '🟢 En ligne'}${E.envoi ? ' · envoi en cours…' : n ? ` · ${n} opération(s) à envoyer` : ' · tout est envoyé'}</span>`
       + (n && !E.envoi ? ` <button class="s" onclick="HL.forcer()">Envoyer maintenant</button>` : '')

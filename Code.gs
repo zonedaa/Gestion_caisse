@@ -88,13 +88,18 @@ const today = () => Utilities.formatDate(new Date(), 'Africa/Lagos', 'yyyy-MM-dd
 const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const hash = p => Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, p + SALT).map(b => ('0' + (b & 255).toString(16)).slice(-2)).join('');
 const isHash = s => /^[0-9a-f]{64}$/.test(s);   // mot de passe créé avant l'affichage en clair
-const sigle = nom => (String(nom).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().split(/[^A-Z]+/).filter(m => m && !/^(CENTRE|CS|CSA|CSC|FS|DE|DU|D|LA|LE|L|SANTE|DISPENSAIRE|MATERNITE|COMMUNE|ARRONDISSEMENT)$/.test(m))[0] || 'CS').slice(0, 3);
+const sigle = (nom, n) => (String(nom).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().split(/[^A-Z]+/).filter(m => m && !/^(CENTRE|CS|CSA|CSC|FS|DE|DU|D|LA|LE|L|SANTE|DISPENSAIRE|MATERNITE|COMMUNE|ARRONDISSEMENT)$/.test(m))[0] || 'CS').slice(0, n || 3);
 function prefixe(id) {   // FS-initiales du centre ; l'identifiant est ajouté si deux centres ont les mêmes
   const F = all('FS'), f = F.find(x => String(x.id) === String(id)) || {}, s = sigle(f.nom || '');
   return 'FS-' + s + (F.filter(x => sigle(x.nom) === s).length > 1 ? String(id).replace(/\D/g, '') : '');
 }
 const MSG_DOUBLON = 'Un compte existe déjà avec ces mêmes nom, prénom, fonction et mot de passe : choisissez un autre mot de passe.';
 const doublon = (users, nom, pre, role, pw, exceptId) => users.some(x => String(x.id) !== String(exceptId || '') && norm(x.nom) === norm(nom) && norm(x.prenom) === norm(pre) && x.role === role && pw !== '' && samePw(x.mdp, pw));   // même nom/prénom acceptés si la fonction ou le mot de passe diffèrent
+const lettres = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z]/g, '');
+function prefixePatient(id) {   // COMMUNE(3 lettres)-CENTRE(4 lettres), ex. ABO-HOUN ; le numéro de la FS est ajouté si deux centres donnent le même sigle
+  const F = all('FS'), f = F.find(x => String(x.id) === String(id)) || {}, base = x => (lettres(x.commune).slice(0, 3) || 'XXX') + '-' + sigle(x.nom || '', 4), b = base(f);
+  return b + (F.filter(x => base(x) === b).length > 1 ? String(id).replace(/\D/g, '') : '');
+}
 const samePw = (stored, p) => { const s = String(stored); return p !== '' && (isHash(s) ? s === hash(p) : s === p); };
 function all(n) { const v = T(n).getDataRange().getValues(); const h = v.shift(); return v.filter(r => r[0] !== '').map(r => Object.fromEntries(h.map((k, i) => [k, r[i]]))); }
 function add(n, o) {
@@ -422,7 +427,7 @@ const A = {
     if (deja) return {code: deja.code, nom: deja.nom};   // pas de second code pour le même patient
     const pr = PropertiesService.getScriptProperties(), n = Math.max(Number(pr.getProperty('pat_' + u.fs)) || 0, all('Patients').filter(x => x.fs == u.fs).reduce((m, x) => Math.max(m, parseInt(String(x.code).split('-').pop()) || 0), 0)) + 1, d = today();
     pr.setProperty('pat_' + u.fs, String(n));
-    const code = prefixe(u.fs) + '-' + d.slice(2, 4) + '-' + ('0000' + n).slice(-5);
+    const code = prefixePatient(u.fs) + '-' + d.slice(2, 4) + '-' + ('00000' + n).slice(-6);
     add('Patients', {code: code, fs: u.fs, nom: p.nom, tel: p.tel || '', date: d}); return {code: code, nom: p.nom};
   },
   patientFind: (p, u) => {   // dans son périmètre : par code ou nom ; ailleurs dans la zone : par code complet
@@ -511,7 +516,7 @@ const A = {
   reserver: (p, u) => {   // numéros de patients et de factures réservés d'avance : utilisables sans connexion, sans risque de doublon
     need(u, ['commis']);
     const nP = Math.max(0, Math.min(500, parseInt(p.nPat) || 0)), nF = Math.max(0, Math.min(500, parseInt(p.nFac) || 0)), props = PropertiesService.getScriptProperties();
-    const r = {prefix: prefixe(u.fs), pat: [], fac: []};
+    const r = {prefix: prefixe(u.fs), prefixPat: prefixePatient(u.fs), pat: [], fac: []};
     if (nP) {
       const cle = 'pat_' + u.fs, dernier = Math.max(Number(props.getProperty(cle)) || 0, all('Patients').filter(x => x.fs == u.fs).reduce((m, x) => Math.max(m, parseInt(String(x.code).split('-').pop()) || 0), 0));
       for (let i = 1; i <= nP; i++) r.pat.push(dernier + i);
@@ -638,7 +643,7 @@ const trouve = (feuille, texte) => T(feuille).createTextFinder(String(texte)).ma
 function syncPatient(o, u) {
   const code = String(o.code || ''), nom = String(o.nom || '').trim();
   if (!nom) throw 'Nom du patient obligatoire';
-  if (code.indexOf(prefixe(u.fs) + '-') !== 0 && code.indexOf(u.fs + '-') !== 0) throw 'Code patient invalide';   // ancien format (FS15-26-00001) toujours accepté
+  if (code.indexOf(prefixePatient(u.fs) + '-') !== 0 && code.indexOf(prefixe(u.fs) + '-') !== 0 && code.indexOf(u.fs + '-') !== 0) throw 'Code patient invalide';   // anciens formats (FS-HOU-26-00001, FS15-26-00001) toujours acceptés
   if (trouve('Patients', code)) return {code: code, deja: true};   // déjà enregistré lors d'un envoi précédent
   add('Patients', {code: code, fs: u.fs, nom: nom, tel: o.tel || '', date: dateValide(o.date)});
   return {code: code};

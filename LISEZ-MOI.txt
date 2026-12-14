@@ -1,0 +1,100 @@
+ComptaFS - paquet complet (serveur + application) - version avec MODE HORS LIGNE du commis
+
+1) SERVEUR (Google Sheet > Extensions > Apps Script)
+   - Supprimer tout le code actuel, coller le contenu de apps-script/Code.gs, enregistrer.
+   - Executer la fonction testerEnvoi une fois (autoriser l'envoi d'e-mails).
+   - Deployer > Gerer les deploiements > crayon > Nouvelle version > Deployer (l'URL ne change pas).
+   - Test : ouvrir l'URL /exec dans un navigateur -> {"ok":true,"data":"ComptaFS en ligne"}.
+   - Aucune nouvelle feuille : la structure des onglets est inchangee.
+
+2) APPLICATION (GitHub)
+   - Envoyer TOUT le contenu du dossier github/ a la racine du depot (remplacer les fichiers).
+     Nouveaux fichiers : horsligne.js et jspdf.umd.min.js (indispensables). sw.js, index.html sont remplaces.
+   - Attendre 1 a 2 minutes, puis ouvrir l'application deux fois (la 2e ouverture utilise la nouvelle version).
+
+3) MODE HORS LIGNE (commis)
+   - Premiere fois sur un telephone : se connecter UNE FOIS avec Internet (apres cette mise a jour, meme les commis deja
+     inscrits doivent se deconnecter puis se reconnecter une fois avec Internet).
+     Attendre le message vert « Pret a travailler sans Internet » sous « Ventes du jour » AVANT de couper la connexion.
+     L'appareil telecharge alors le catalogue,
+     la liste des patients du centre et reserve des numeros de patients et de factures (150 de chaque).
+     Conseil : installer l'application sur l'ecran d'accueil (bouton « Installer », ou Partager > Sur l'ecran d'accueil sur iPhone).
+   - Ensuite, sans Internet, le commis peut : se connecter, creer/rechercher un patient, encaisser, imprimer la facture PDF,
+     mettre un patient en attente, annuler un patient, voir ses ventes du jour et l'historique des ventes faites sur l'appareil.
+   - Chaque vente est d'abord enregistree sur l'appareil, puis envoyee automatiquement des que la connexion revient
+     (barre verte/orange sous « Ventes du jour » : nombre d'operations a envoyer, bouton « Envoyer maintenant »).
+   - Les numeros de factures et de patients sont definitifs des l'encaissement (aucun changement apres envoi).
+     Si des numeros reserves ne sont pas utilises (telephone perdu...), il restera des « trous » dans la numerotation.
+   - Si les 150 numeros sont epuises hors ligne, un message demande de se reconnecter une fois a Internet.
+   - Le serveur ne cree jamais de doublon : un envoi interrompu puis repete est reconnu.
+   - Si le prix d'un produit a change entre la vente et l'envoi, la vente garde le prix paye par le patient ;
+     l'ecart est note dans l'onglet Historique.
+   - Une operation refusee par le serveur (ex. donnees invalides) reste sur l'appareil : bouton rouge « refusee(s) » pour voir le motif.
+   - Les autres roles (chef de poste, gestionnaires, administrateur) restent en ligne.
+   - Se deconnecter avec des operations non envoyees est possible : elles partent a la prochaine connexion du meme compte.
+
+   - Connexion sans Internet : possible pour tout commis qui s'est deja connecte avec Internet sur cet appareil (meme apres deconnexion).
+   - Si la barre affiche « le serveur n'est pas a jour » : redeployer Code.gs (Nouvelle version).
+
+
+==================== MISE A JOUR : comptes, niveau zone sanitaire, type de FS, identifiants, gratuites ====================
+Procedure identique : coller Code.gs, Nouvelle version du deploiement ; envoyer TOUT le dossier github/ (sw.js passe en v38).
+La feuille « FS » recoit automatiquement une colonne « type » et une feuille « Gratuites » est creee (aucune donnee perdue).
+
+1) Inscription : un meme nom + prenom est accepte. Le compte n'est refuse que si nom, prenom, fonction ET mot de passe sont
+   deja identiques (sinon la connexion ne saurait pas qui est qui). Si deux comptes ont les memes nom, prenom et mot de passe mais
+   des fonctions differentes, la connexion demande de choisir la fonction.
+2) Niveau zone sanitaire : CAR, RFC et MCZS remplacent « Gestionnaire comptable zone sanitaire » (ancien role conserve pour les
+   comptes deja crees, mais plus propose). Les trois voient toutes les formations sanitaires de toutes les communes, gerent
+   etablissements, catalogue, gratuites et utilisateurs, et peuvent annuler une facture.
+3) Type de formation sanitaire (onglet Etablissements) : « commune » (hospitalise) ou « arrondissement » (n'hospitalise pas).
+   Pour une FS d'arrondissement, les prestations du cadran 6 (hospitalisation / mise en observation) disparaissent de la caisse et
+   sont refusees par le serveur. Les FS existantes sont traitees comme « commune » tant que leur type n'est pas precise.
+4) Identite des patients : seul le caissier voit nom et telephone. Les autres roles ne voient que l'identifiant
+   (recherche par identifiant, historique, point journalier, factures, rapport d'annulation).
+5) Identifiant patient : COMMUNE-CENTRE-NNNNNN (ex. ABO-HOUN-000001) : 3 premieres lettres de la commune, 4 premieres lettres du
+   nom du centre, numero d'ordre du centre sur 6 chiffres (sans l'annee). Les patients deja enregistres gardent leur
+   ancien identifiant. Un telephone hors ligne doit se connecter une fois a Internet pour recevoir le nouveau format.
+6) Gratuites (nouvel onglet « Gratuites » : CAR/RFC/MCZS, gestionnaires de commune, administrateur) : nom, dates de debut et fin,
+   produits ou actes coches. Pendant la periode, ils sont servis a 0 F a la caisse (en ligne et hors ligne), le prix du catalogue
+   n'est pas modifie. Un caissier hors ligne recupere la campagne a la prochaine actualisation du catalogue de l'appareil.
+   Si tout le panier est gratuit, aucun montant n'est a saisir.
+
+==================== MISE A JOUR : types de formations sanitaires paramétrables ====================
+Coller Code.gs, Nouvelle version du déploiement ; envoyer tout le dossier github/ (sw.js passe en v42). Une feuille « TypesFS » est créée.
+- Administrateur > Etablissements > « Types de formations sanitaires » : cadrans et actes/produits non proposés par type, ajout de types.
+- Réglages de départ : CSC = tout ; CSA = sans cadran 6 (hospitalisation) ni « Prescription médicale ».
+- IMPORTANT : vérifier le type de chaque formation sanitaire (celles sans type sont considérées comme CSC).
+- « Prescription médicale » n'est pas dans le catalogue fourni : l'ajouter dans les actes (avec son prix) si elle est facturée.
+- Les caissiers hors ligne doivent se connecter une fois pour recevoir les nouveaux réglages. Une vente hors ligne non encore
+  envoyée contenant un acte retiré entre-temps sera refusée : synchroniser avant de modifier les réglages.
+
+==================== MISE A JOUR : QR code, analyse, anciens codes, écarts de prix ====================
+Coller Code.gs, Nouvelle version ; envoyer tout le dossier github/ (nouveaux : qrcode.js, jsQR.js ; sw.js v43).
+- QR code du patient sur le ticket ; bouton « Scanner le ticket » à la caisse et dans les dossiers patients.
+- Onglet « Analyse » : gratuités, comparaison par type de FS, écarts de prix (gestionnaires).
+- Écarts de prix : e-mail aux gestionnaires ayant enregistré une adresse.
+- Anciens codes : faire une copie du Google Sheet, synchroniser tous les appareils, puis exécuter UNE FOIS
+  convertirAnciensCodes dans l'éditeur Apps Script. La feuille « AnciensCodes » garde la correspondance.
+
+
+==================== MISE A JOUR v44 : nouvelle facture + signature du caissier ====================
+Procedure identique : coller Code.gs, Nouvelle version du deploiement ; envoyer TOUT le dossier github/ (sw.js passe en v44).
+La feuille « Utilisateurs » recoit automatiquement une colonne « signature » (aucune donnee perdue).
+1) Facture : bandeau du centre, « FACTURE N° ... » sur une seule ligne (sans ligne commune ni pointilles), date / caissier / service /
+   patient (NOM en majuscules, Prenom avec initiale majuscule), QR code + code patient dans un meme cadre, tableau aere, total /
+   montant recu / monnaie, cadre de signature.
+2) Signature : le caissier ouvre « Mon compte » > « Ma signature », signe avec le doigt, puis « Enregistrer ». Elle est imprimee en bleu
+   dans le cadre « Signature du caissier » de chacune de ses factures (aussi hors ligne, apres une premiere connexion avec Internet).
+
+
+==================== MISE A JOUR : QR code = clé du dossier patient (partagé entre centres) ====================
+Coller Code.gs, Nouvelle version du déploiement ; envoyer tout le dossier github/ (sw.js passe en v45). Aucune feuille modifiée.
+- Le QR code ne contient QUE l'identifiant du patient (aucun nom, aucune donnée de santé) : le scanner avec l'appareil photo
+  du téléphone ne donne rien ; les informations ne s'affichent que dans l'application, pour un compte connecté.
+- « Scanner le ticket » (Dossier patient) : ouvre aussitôt le dossier complet : inscription, nombre de passages, nombre de centres,
+  total payé et, pour chaque passage (tous centres, toutes années) : date, centre, facture, actes/produits.
+  Visible par : caissiers, chefs de poste, niveau commune, CAR/RFC/MCZS. Seul le caissier voit nom et téléphone.
+- « Scanner le ticket » (Caisse) : un caissier d'un AUTRE centre scanne le ticket ; le patient est sélectionné avec le MÊME identifiant ;
+  la vente est enregistrée dans le centre et le compte de ce caissier. Le bouton « Dossier du patient » montre le récapitulatif.
+- Hors ligne : le dossier complet et le patient d'un autre centre demandent Internet (les patients de son propre centre restent disponibles).

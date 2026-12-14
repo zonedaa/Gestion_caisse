@@ -34,31 +34,41 @@ function facturePDF(f) {
     font(mes, 8, true); const parts = mes.splitTextToSize(String(val), U - 18);
     parts.forEach((p, i) => { const yy = y; ops.push(d => { if (!i) { font(d, 8); d.text(cle, M, yy); } font(d, 8, true); d.text(p, R, yy, {align: 'right'}); }); y += 3.7; });
   };
+  // Nom du patient : NOM en majuscules, Prénom(s) avec la première lettre en majuscule, quelle que soit la saisie
+  const maj = t => String(t || '').trim().split(/\s+/).filter(Boolean);
+  const cap = w => w.split('-').map(x => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase()).join('-');
+  const nomPatient = t => { const m = maj(t); return m.length ? [m[0].toUpperCase()].concat(m.slice(1).map(cap)).join(' ') : ''; };
+  // Ligne unique ajustée à la largeur (la taille diminue si le texte est long)
+  const ajustee = (t, s, b) => { font(mes, s, b); while (mes.getTextWidth(t) > U && s > 5) { s -= 0.5; font(mes, s, b); } txt(t, s, b, 'center'); };
   bandeau(String(f.centre).toUpperCase(), 10);
-  txt('Commune : ' + f.commune, 8, false, 'center'); y += 1; sep();
-  txt('FACTURE', 12, true, 'center'); txt('N° ' + f.numero, 8, false, 'center'); y += 1;
+  ajustee('FACTURE N° ' + f.numero, 10, true); y += 0.5;
   if (f.annulee) bandeau('ANNULÉE', 12);
-  info('Date', f.date); info('Caissier', f.caissier); info('Service', f.service); info('Patient', f.patientNom);
-  const hautCode = y - 1.5, code = String(f.patientCode);
-  ops.push(d => { d.setLineDashPattern([], 0).setLineWidth(0.4).roundedRect(M, hautCode, U, 10.5, 1.2, 1.2, 'S');
-    font(d, 6.5); d.text('Code patient', M + U / 2, hautCode + 3.4, {align: 'center'});
-    font(d, 10, true); let t = 10; d.setFontSize(t); while (d.getTextWidth(code) > U - 4 && t > 5) { t -= 0.5; d.setFontSize(t); }   // le code est réduit au besoin pour tenir dans le cadre
-    d.text(code, M + U / 2, hautCode + 8.2, {align: 'center'}); });
-  y += 13.5;
-  if (window.qrcode && code) { const q = qrcode(0, 'M'); q.addData(code); q.make(); const n = q.getModuleCount(), m = 18 / n, haut = y;
-    ops.push(d => { d.setFillColor(0, 0, 0); for (let l = 0; l < n; l++) for (let c = 0; c < n; c++) if (q.isDark(l, c)) d.rect((W - 18) / 2 + c * m, haut + l * m, m, m, 'F'); });
-    y += 21; }
+  info('Date', f.date); info('Caissier', f.caissier); info('Service', f.service); info('Patient', nomPatient(f.patientNom));
+  // Cadre unique : QR code (petit) à gauche, code patient à droite
+  y += 0.5;
+  const code = String(f.patientCode), QR = 17, cadreH = QR + 3, hautCode = y - 1.5;
+  let q = null;
+  if (window.qrcode && code) { q = qrcode(0, 'M'); q.addData(code); q.make(); }
+  const zoneTxt = q ? U - QR - 6 : U - 4, xTxt = q ? M + QR + 4 + zoneTxt / 2 : M + U / 2;
+  ops.push(d => {
+    d.setLineDashPattern([], 0).setLineWidth(0.4).setDrawColor(0).roundedRect(M, hautCode, U, cadreH, 1.2, 1.2, 'S');
+    if (q) { const nm = q.getModuleCount(), m = QR / nm; d.setFillColor(0, 0, 0);
+      for (let l = 0; l < nm; l++) for (let c = 0; c < nm; c++) if (q.isDark(l, c)) d.rect(M + 2 + c * m, hautCode + 1.5 + l * m, m, m, 'F'); }
+    font(d, 6.5); d.text('Code patient', xTxt, hautCode + cadreH / 2 - 1.5, {align: 'center'});
+    let t = 10; font(d, t, true); while (d.getTextWidth(code) > zoneTxt && t > 4) { t -= 0.5; d.setFontSize(t); }   // le code est réduit au besoin pour tenir dans le cadre
+    d.text(code, xTxt, hautCode + cadreH / 2 + 2.5, {align: 'center'}); });
+  y += cadreH + 3.5;
   // Tableau des produits : désignation, quantité, prix unitaire, montant
   const cols = [U - 28, 6, 10.5, 11.5];
   const ligne = (cellules, entete) => {
     font(mes, 7, entete);
-    const des = mes.splitTextToSize(String(cellules[0]), cols[0] - 2), top = y - 3, h = des.length * 3.1 + 2;
+    const des = mes.splitTextToSize(String(cellules[0]), cols[0] - 2), top = y - 3, h = des.length * 3.2 + 3.2, dy = (h - des.length * 3.2) / 2 + 2.3;
     ops.push(d => {
-      let x = M; d.setLineDashPattern([], 0).setLineWidth(entete ? 0.4 : 0.2);
+      let x = M; d.setLineDashPattern([], 0).setLineWidth(entete ? 0.4 : 0.2).setDrawColor(0);
       cols.forEach((w, i) => {
-        d.rect(x, top, w, h, 'S'); font(d, 7, entete);
-        if (!i) des.forEach((p, k) => d.text(p, x + 1, top + 3.2 + k * 3.1));
-        else { const v = String(cellules[i]), tw = d.getTextWidth(v); if (tw > w - 1) d.setFontSize(7 * (w - 1) / tw); d.text(v, x + w / 2, top + 3.2, {align: 'center'}); }
+        if (entete) d.setFillColor(225).rect(x, top, w, h, 'FD'); else d.rect(x, top, w, h, 'S'); font(d, 7, entete);
+        if (!i) des.forEach((p, k) => d.text(p, x + 1, top + dy + k * 3.2));
+        else { const v = String(cellules[i]), tw = d.getTextWidth(v); if (tw > w - 1) d.setFontSize(7 * (w - 1) / tw); d.text(v, x + w / 2, top + (h + 2) / 2, {align: 'center'}); }
         x += w;
       });
     });
@@ -66,13 +76,15 @@ function facturePDF(f) {
   };
   ligne(['Désignation', 'Qté', 'P.U.', 'Montant'], true);
   f.lignes.forEach(l => ligne([l.libelle, l.qte, n(l.pu), n(l.qte * l.pu)]));
-  y += 2;
-  sep(); y += 1; bandeau('TOTAL', 11, n(f.total) + ' F');
-  if (f.recu) { y += 1; info('Montant reçu', n(f.recu) + ' F'); info('Monnaie rendue', n(f.recu - f.total) + ' F'); }
-  sep(); txt('Merci et prompt rétablissement', 7, true, 'center'); txt('Conservez cette facture', 7, false, 'center'); y += 2;
-  const hautSig = y;
-  ops.push(d => { d.setLineDashPattern([], 0).setLineWidth(0.3).roundedRect(M, hautSig, U, 22, 1.2, 1.2, 'S');
-    font(d, 8, true); d.text('Signature du caissier', W / 2, hautSig + 4.5, {align: 'center'}); });
+  y += 3;
+  bandeau('TOTAL', 11, n(f.total) + ' F');
+  if (f.recu) { y += 1; info('Montant reçu', n(f.recu) + ' F'); y += 0.5; info('Monnaie rendue', n(f.recu - f.total) + ' F'); }
+  y += 1; sep(); txt('Merci et prompt rétablissement', 7, true, 'center'); txt('Conservez cette facture', 7, false, 'center'); y += 2;
+  // Signature du caissier (image bleue enregistrée dans « Mon compte »)
+  const hautSig = y, sig = f.signature || '';
+  ops.push(d => { d.setLineDashPattern([], 0).setLineWidth(0.3).setDrawColor(0).roundedRect(M, hautSig, U, 22, 1.2, 1.2, 'S');
+    font(d, 8, true); d.setTextColor(0); d.text('Signature du caissier', W / 2, hautSig + 4.5, {align: 'center'});
+    if (sig) { try { d.addImage(sig, 'PNG', M + 4, hautSig + 5.5, U - 8, (U - 8) / 3); } catch (e) {} } });
   y += 22;
   const H = Math.ceil(y + 4), doc = new J({unit: 'mm', format: [W, H], orientation: H >= W ? 'p' : 'l'});
   ops.forEach(o => o(doc));

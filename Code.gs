@@ -10,7 +10,7 @@ const ADMIN_NOTIF_EMAIL = '';   // facultatif : adresse qui reçoit un e-mail à
 const SH = {
   AnciensCodes: ['ancien','nouveau','date'],
   TypesFS: ['code','nom','cadrans','exclus'],   // réglages par type : cadrans non proposés (« 6 ») ; actes/produits non proposés (un par ligne)
-  Utilisateurs: ['id','nom','prenom','tel','role','commune','fs','mdp','statut','token','date'],
+  Utilisateurs: ['id','nom','prenom','tel','role','commune','fs','mdp','statut','token','date','signature'],
   FS: ['id','commune','arrondissement','nom','type'],   // type : 'arrondissement' ou 'commune' (vide = commune)
   Catalogue: ['id','commune','code','libelle','prix','cadran'],
   Actes: ['id','commune','code','libelle','prix','cadran','groupe','note'],
@@ -257,7 +257,7 @@ const A = {
     if (u.statut !== 'actif') throw 'Compte refusé ou désactivé';
     const t = u.token || uid() + uid();
     if (!u.token || String(u.mdp) !== String(p.pw)) upd('Utilisateurs', 'id', u.id, {token: t, mdp: String(p.pw)});   // n'écrit dans la feuille que si nécessaire
-    return {id: u.id, token: t, nom: u.nom, prenom: u.prenom, role: u.role, commune: u.commune, fs: u.fs};
+    return {id: u.id, token: t, nom: u.nom, prenom: u.prenom, role: u.role, commune: u.commune, fs: u.fs, signature: String(u.signature || '')};
   },
   monMail: (p, u) => {
     const m = String(p.email || '').trim(), a = all('Emails').find(x => String(x.id) === String(u.id));
@@ -265,6 +265,12 @@ const A = {
     if (m && !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(m)) throw 'Adresse mail invalide';
     if (a) upd('Emails', 'id', u.id, {email: m}); else add('Emails', {id: u.id, email: m});
     return 'Adresse enregistrée';
+  },
+  saveSig: (p, u) => {   // signature du caissier : image PNG (data URL) imprimée en bleu sur ses factures ; vide = suppression
+    const g = String(p.sig || '');
+    if (g && !/^data:image\/png;base64,[A-Za-z0-9+\/=]+$/.test(g)) throw 'Signature invalide';
+    if (g.length > 45000) throw 'Signature trop volumineuse : redessinez-la plus simplement';
+    upd('Utilisateurs', 'id', u.id, {signature: g}); return g ? 'Signature enregistrée' : 'Signature supprimée';
   },
   moi: (p, u) => ({mdp: isHash(String(u.mdp)) ? '' : String(u.mdp)}),   // uniquement son propre mot de passe
   changePw: (p, u) => {
@@ -472,12 +478,12 @@ const A = {
   },
   factures: (p, u) => {
     need(u, ANNUL.concat('chef_poste'));
-    const centres = Object.fromEntries(scope(u).map(x => [String(x.id), x])), A = all('Annulations'), S = all('Services'), P = all('Patients'), O = all('Operations');
+    const centres = Object.fromEntries(scope(u).map(x => [String(x.id), x])), SIG = Object.fromEntries(all('Utilisateurs').map(v => [fullName(v), String(v.signature || '')])), A = all('Annulations'), S = all('Services'), P = all('Patients'), O = all('Operations');
     const h = T('Operations').getDataRange().getValues()[0];
     return all('Factures').filter(x => String(x.fs) in centres && String(x.date) === (p.date || today())).map(x => {
       const a = A.find(y => y.numero === x.numero), s = S.find(y => y.numero === x.numero) || {}, c = centres[String(x.fs)];
       const L = a ? JSON.parse(a.detail || '[]').map(r => ({libelle: r[h.indexOf('libelle')], qte: r[h.indexOf('qte')], pu: r[h.indexOf('pu')]})) : O.filter(o => o.lot === x.lot);
-      return {numero: x.numero, centre: c.nom, commune: c.commune, date: String(x.date).split('-').reverse().join('/') + ' ' + (s.heure || ''), service: s.service || '', caissier: x.user, patientCode: x.patient, patientNom: voitNoms(u) ? (P.find(y => y.code === x.patient) || {}).nom || '' : '',
+      return {numero: x.numero, centre: c.nom, commune: c.commune, date: String(x.date).split('-').reverse().join('/') + ' ' + (s.heure || ''), service: s.service || '', caissier: x.user, signature: SIG[x.user] || '', patientCode: x.patient, patientNom: voitNoms(u) ? (P.find(y => y.code === x.patient) || {}).nom || '' : '',
         total: Number(x.total), lignes: L.map(l => ({libelle: l.libelle, qte: Number(l.qte), pu: Number(l.pu)})), annulee: a ? 'par ' + a.par + ' le ' + a.date + ' : ' + a.motif : ''};
     }).reverse();
   },
@@ -605,7 +611,7 @@ const A = {
     const numero = prefixe(u.fs) + '-' + ('00000' + rang).slice(-6);
     add('Factures', {numero: numero, lot: lot, fs: u.fs, date: d, patient: p.patient || '', total: tot, user: fullName(u)});
     add('Services', {numero: numero, lot: lot, heure: Utilities.formatDate(new Date(), 'Africa/Lagos', 'HH:mm'), service: p.service});
-    return {service: p.service, numero: numero, lot: lot, total: tot, lignes: lignes, date: Utilities.formatDate(new Date(), 'Africa/Lagos', 'dd/MM/yyyy HH:mm'), caissier: fullName(u), centre: f.nom || '', commune: f.commune || '', patientCode: p.patient || '', patientNom: pa.nom || ''};
+    return {service: p.service, numero: numero, lot: lot, total: tot, lignes: lignes, date: Utilities.formatDate(new Date(), 'Africa/Lagos', 'dd/MM/yyyy HH:mm'), caissier: fullName(u), signature: String(u.signature || ''), centre: f.nom || '', commune: f.commune || '', patientCode: p.patient || '', patientNom: pa.nom || ''};
   },
   depense: (p, u) => {
     need(u, ['chef_poste']); const m = +p.montant, c = +p.cadran;

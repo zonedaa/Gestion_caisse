@@ -175,10 +175,10 @@ async function reinit(){if($('np1').value!==$('np2').value)return msg('Les deux 
 function regUI(){const r=$('rr').value;$('rc').style.display=ZS.includes(r)?'none':'';$('rf').style.display=['commis','chef_poste'].includes(r)?'':'none'}
 function regFs(){$('rf').innerHTML='<option value="">Formation sanitaire</option>'+FSP.filter(f=>f.commune==$('rc').value).map(f=>`<option value="${f.id}">${esc(f.nom)}</option>`).join('')}
 async function login(){const nom=$('ln').value,prenom=$('lpn').value,pw=$('lp').value;
- try{S=await call('login',{nom,prenom,pw,role:($('lr')&&$('lr').value)||''},{delai:12000});localStorage.setItem('cfs2',JSON.stringify(S));HL.retenir(S,nom,prenom,pw);init()}
+ try{S=await call('login',{nom,prenom,pw,role:($('lr')&&$('lr').value)||''},{delai:12000});if(!S.signature){try{S.signature=localStorage.getItem('sig_'+S.nom+'_'+S.prenom)||''}catch(e){}}localStorage.setItem('cfs2',JSON.stringify(S));HL.retenir(S,nom,prenom,pw);init()}
  catch(e){
   if(e===NET||e===BAD){const l=await HL.connexionLocale(nom,prenom,pw);   // pas de réseau : un commis déjà connecté sur cet appareil entre quand même
-   if(l){S=l;localStorage.setItem('cfs2',JSON.stringify(S));return init()}
+   if(l){S=l;try{S.signature=localStorage.getItem('sig_'+S.nom+'_'+S.prenom)||S.signature||''}catch(e){}localStorage.setItem('cfs2',JSON.stringify(S));return init()}
    return msg(HL.compteConnu(nom,prenom)?'Hors ligne : mot de passe incorrect.':'Pas de connexion Internet. Une première connexion en ligne est nécessaire sur cet appareil (connexion hors ligne réservée au commis).')}
   if(typeof e==='string'&&e.startsWith('AMBIGU:')){const l=$('lr');l.innerHTML='<option value="">Choisissez votre fonction</option>'+e.slice(7).split(',').map(k=>`<option value="${k}">${esc(ROLES[k]||k)}</option>`).join('');l.hidden=false;return msg('Plusieurs comptes ont ces mêmes nom, prénom et mot de passe : choisissez votre fonction, puis reconnectez-vous.')}
   msg(srvMsg(e))}}
@@ -252,7 +252,7 @@ async users(){
  $('ul').innerHTML=createUI()+`<h3>Comptes</h3>`+(u.length?`<table>${u.map(x=>`<tr><td><b>${esc(x.nom)} ${esc(x.prenom)}</b> <span class="tag">${x.statut=='en_attente'?'⏳ en attente':x.statut=='actif'?'actif':'refusé'}</span><br><small>${ROLES[x.role]}${x.commune?' · '+esc(x.commune):''}${x.fs?' · '+esc(fn(x.fs)):''}${x.tel?' · '+esc(x.tel):''}</small>${adm?`<br><small>Mot de passe : <b>${x.mdp?esc(x.mdp):'visible après sa prochaine connexion'}</b></small>`:''}</td><td>${x.statut!='actif'?`<button class="s" onclick="val('${x.id}','actif')">Valider</button>`:''}${x.statut!='refuse'?`<button class="s d" onclick="val('${x.id}','refuse')">${x.statut=='actif'?'Désactiver':'Refuser'}</button>`:''}${adm?`<button class="s" onclick="modifier('${x.id}')">✏️ Modifier</button>`:''}</td></tr>`).join('')}</table>`:'<small>Aucun compte à gérer.</small>');cUI();cFs();pollNotif()}catch(e){msg(e)}
 },
 compte(){
- $('app').innerHTML=`<div class="card"><h3>Mon compte</h3><p><b>${esc(S.nom)} ${esc(S.prenom)}</b><br><small>${ROLES[S.role]}</small></p><p>Mot de passe actuel : <b id="mp">chargement…</b></p><input id="po" type="password" placeholder="Mot de passe actuel"><input id="pn1" type="password" placeholder="Nouveau mot de passe (6 caractères min.)"><button class="p" onclick="chPw()">Changer le mot de passe</button><input id="em" type="email" placeholder="Mon adresse mail (alertes d’annulation)"><button class="s" onclick="saveMail()">Enregistrer l’adresse</button>${mobile()?'':`<p><label><input type="checkbox" ${localStorage.getItem('impauto')==='1'?'checked':''} onchange="impAuto(this.checked)"> Imprimer automatiquement la facture après chaque vente (ordinateur)</label></p>`}<p>Fond de l’écran</p><button class="s" onclick="fond('clair')">☀️ Clair</button><button class="s" onclick="fond('sombre')">🌙 Sombre</button><p>Couleur de l’application</p>${nuancier()}<button class="s d" onclick="seDeconnecter()">Se déconnecter</button></div>`;showPw();
+ $('app').innerHTML=`<div class="card"><h3>Mon compte</h3><p><b>${esc(S.nom)} ${esc(S.prenom)}</b><br><small>${ROLES[S.role]}</small></p><p>Mot de passe actuel : <b id="mp">chargement…</b></p><input id="po" type="password" placeholder="Mot de passe actuel"><input id="pn1" type="password" placeholder="Nouveau mot de passe (6 caractères min.)"><button class="p" onclick="chPw()">Changer le mot de passe</button><input id="em" type="email" placeholder="Mon adresse mail (alertes d’annulation)"><button class="s" onclick="saveMail()">Enregistrer l’adresse</button>${mobile()?'':`<p><label><input type="checkbox" ${localStorage.getItem('impauto')==='1'?'checked':''} onchange="impAuto(this.checked)"> Imprimer automatiquement la facture après chaque vente (ordinateur)</label></p>`}${S.role==='commis'?sigUI():''}<p>Fond de l’écran</p><button class="s" onclick="fond('clair')">☀️ Clair</button><button class="s" onclick="fond('sombre')">🌙 Sombre</button><p>Couleur de l’application</p>${nuancier()}<button class="s d" onclick="seDeconnecter()">Se déconnecter</button></div>`;showPw();sigInit();
 }};
 /* ---------- Actions ---------- */
 let catT=0;
@@ -386,6 +386,23 @@ function suivreNom(){if(!S||!S.id)return;try{const k='nom_'+S.id,a=localStorage.
 async function saveMail(){try{msg(await call('monMail',{email:$('em').value}),1)}catch(e){msg(e)}}
 async function showMail(){try{const m=await call('monMail');if($('em'))$('em').value=m}catch(e){}}
 async function showPw(){showMail();try{const r=await call('moi');if($('mp'))$('mp').textContent=r.mdp||'visible après votre prochaine connexion'}catch(e){msg(e)}}
+/* ---------- Signature du caissier (imprimée en bleu sur la facture) ---------- */
+const BLEU_SIG='#0a3fc4';
+function sigUI(){return `<div class="card" style="margin:8px 0"><h3>Ma signature</h3><small>Signez avec le doigt ou la souris dans le cadre : elle sera imprimée en bleu sur chacune de vos factures.</small><canvas id="sg" width="360" height="120" style="width:100%;max-width:360px;aspect-ratio:3/1;border:1.5px dashed #888;border-radius:8px;background:#fff;touch-action:none;display:block;margin:8px 0"></canvas><button class="s" onclick="sigEffacer()">Effacer</button> <button class="p" onclick="sigSave()">Enregistrer ma signature</button> <button class="s d" onclick="sigSupprimer()">Supprimer</button></div>`}
+let sigPlein=false;
+function sigInit(){const c=$('sg');if(!c)return;const x=c.getContext('2d');x.lineWidth=3;x.lineCap=x.lineJoin='round';x.strokeStyle=BLEU_SIG;sigPlein=false;
+ if(S.signature){const i=new Image();i.onload=()=>{x.drawImage(i,0,0,c.width,c.height);sigPlein=true};i.src=S.signature}
+ let on=false;const pos=e=>{const r=c.getBoundingClientRect();return[(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height]};
+ c.onpointerdown=e=>{on=true;c.setPointerCapture(e.pointerId);const[a,b]=pos(e);x.beginPath();x.moveTo(a,b);x.lineTo(a+.1,b+.1);x.stroke();sigPlein=true;e.preventDefault()};
+ c.onpointermove=e=>{if(!on)return;const[a,b]=pos(e);x.lineTo(a,b);x.stroke();e.preventDefault()};
+ c.onpointerup=c.onpointercancel=()=>{on=false}}
+function sigEffacer(){const c=$('sg');c.getContext('2d').clearRect(0,0,c.width,c.height);sigPlein=false}
+async function sigEnvoyer(g,ok){S.signature=g;try{localStorage.setItem('cfs2',JSON.stringify(S));const k='sig_'+S.nom+'_'+S.prenom;g?localStorage.setItem(k,g):localStorage.removeItem(k)}catch(e){}
+ try{msg(await call('saveSig',{sig:g}),1)}catch(e){msg(ok+' (enregistrée sur cet appareil ; l’envoi au serveur a échoué : '+(e.message||e)+')',1)}}
+async function sigSave(){if(!sigPlein)return msg('Dessinez d’abord votre signature');
+ const c=$('sg');let g=c.toDataURL('image/png');if(g.length>45000){const t=document.createElement('canvas');t.width=240;t.height=80;t.getContext('2d').drawImage(c,0,0,240,80);g=t.toDataURL('image/png')}
+ await sigEnvoyer(g,'Signature enregistrée')}
+async function sigSupprimer(){sigEffacer();await sigEnvoyer('','Signature supprimée')}
 async function chPw(){try{const nw=pn1.value;msg(await call('changePw',{old:po.value,pw:nw}),1);HL.retenir(S,S.nom,S.prenom,nw);po.value=pn1.value='';showPw()}catch(e){msg(e)}}
 /* Établissements */
 function drawFs(){

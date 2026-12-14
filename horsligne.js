@@ -203,7 +203,7 @@ const HL = (() => {
     if (!(recu >= total)) throw 'Paiement non encaissé : montant remis insuffisant';
     const n = await prendre('fac'), numero = E.blk.prefix + '-' + pad(n, 6), now = new Date(), lot = uuid(), iso = dateLocale(now), heure = pad(now.getHours(), 2) + ':' + pad(now.getMinutes(), 2);
     const f = (E.meta.fs || []).find(x => String(x.id) === String(S.fs)) || {};
-    const fac = { service, numero, lot, total, iso, recu, lignes: lignes.map(l => ({ libelle: l.libelle, qte: l.qte, pu: l.pu })), date: pad(now.getDate(), 2) + '/' + pad(now.getMonth() + 1, 2) + '/' + now.getFullYear() + ' ' + heure, caissier: S.nom + ' ' + S.prenom, centre: f.nom || '', commune: f.commune || S.commune || '', patientCode: pat.code, patientNom: pat.nom };
+    const fac = { service, numero, lot, total, iso, recu, lignes: lignes.map(l => ({ libelle: l.libelle, qte: l.qte, pu: l.pu })), date: pad(now.getDate(), 2) + '/' + pad(now.getMonth() + 1, 2) + '/' + now.getFullYear() + ' ' + heure, caissier: S.nom + ' ' + S.prenom, signature: S.signature || '', centre: f.nom || '', commune: f.commune || S.commune || '', patientCode: pat.code, patientNom: pat.nom };
     await ajouterOp({ t: 'vente', id: lot, lot, numero, date: iso, heure, patient: pat.code, service, lines: lignes, recu });
     E.facs = await modifier(cle('facs'), a => { const r = [fac].concat(a || []).slice(0, 600); return { v: r, r }; });
     declencher(); majEtat();

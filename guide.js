@@ -51,8 +51,31 @@ const GUIDES = {
   ]}
 };
 const GUIDE_DE = {commis: 'commis', chef_poste: 'chef_poste', gest_commune: 'commune', medchef: 'commune', car: 'zone', rfc: 'zone', mczs: 'zone', gest_zs: 'zone', admin: 'admin'};
+/* Schémas du guide : dessins simples, sans données réelles ni de test (couleurs du thème, clair/sombre) */
+const _s = (h, inner) => `<svg viewBox="0 0 320 ${h}" role="img" style="width:100%;max-width:420px;display:block;margin:.6em auto;font:12px system-ui,sans-serif" fill="none" stroke="currentColor" stroke-width="1.2">${inner}</svg>`;
+const _b = (x, y, w, h, t, on) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" ${on ? 'fill="var(--g)" stroke="var(--g)"' : 'fill="var(--g2,#0001)"'}/><text x="${x + w / 2}" y="${y + h / 2 + 4}" text-anchor="middle" stroke="none" fill="${on ? '#fff' : 'currentColor'}">${t}</text>`;
+const _t = (x, y, t, a) => `<text x="${x}" y="${y}" ${a ? `text-anchor="${a}"` : ''} stroke="none" fill="currentColor">${t}</text>`;
+const _fl = (x1, y, x2) => `<path d="M${x1} ${y}H${x2 - 6}M${x2 - 10} ${y - 4}L${x2 - 4} ${y}L${x2 - 10} ${y + 4}"/>`;
+const ILL = {
+  caisse: () => _s(110, _b(8, 14, 92, 34, '1 Patient', 1) + _fl(100, 31, 118) + _b(118, 14, 92, 34, '2 Service') + _fl(210, 31, 228) + _b(228, 14, 84, 34, '3 Prestations') +
+    _t(160, 76, 'Puis : Encaisser → montant reçu → ticket', 'middle') + _t(160, 96, 'Le panier se remplit à droite, le total se met à jour seul', 'middle')),
+  etat: () => _s(80, `<rect x="8" y="12" width="304" height="40" rx="8" fill="var(--g2,#0001)"/><circle cx="28" cy="32" r="7" fill="var(--g)" stroke="none"/>` + _t(46, 36, 'Prêt hors ligne · opérations en attente : 0') + _t(160, 72, 'Vert = tout est enregistré et prêt à fonctionner sans Internet', 'middle')),
+  secret: () => _s(150, _t(150, 16, 'Commis', 'middle') + _t(222, 16, 'Chef poste', 'middle') + _t(292, 16, 'Autres', 'middle') +
+    [['Son centre', ['nom', 'tout', 'tout']], ['Autre centre', ['nom', 'nom', 'tout']]].map((l, i) => _t(8, 52 + i * 44, l[0]) + l[1].map((c, j) => `<rect x="${112 + j * 71}" y="${32 + i * 44}" width="62" height="30" rx="6" ${c === 'tout' ? 'fill="var(--g)" stroke="var(--g)"' : 'fill="var(--g2,#0001)"'}/>` + _t(143 + j * 71, 52 + i * 44, c === 'tout' ? 'Dossier' : 'Nom, prénom', 'middle').replace('fill="currentColor"', `fill="${c === 'tout' ? '#fff' : 'currentColor'}"`)).join('')).join('') +
+    _t(160, 132, 'Le commis ne voit jamais le dossier médical', 'middle').replace('<text', '<text font-size="11"')),
+  qr: () => _s(120, `<rect x="110" y="6" width="100" height="108" rx="6"/>` + _t(160, 24, 'Formation sanitaire', 'middle') + `<rect x="130" y="34" width="60" height="60" fill="var(--g2,#0001)"/><path d="M136 40h14v14h-14zM170 40h14v14h-14zM136 74h14v14h-14z"/>` + _t(160, 108, 'Code du patient', 'middle')),
+  doublon: () => _s(100, _b(8, 12, 100, 34, 'Dossier existant') + _b(212, 12, 100, 34, 'Nouveau') + `<path d="M110 29h100" stroke-dasharray="4 3"/>` + _t(160, 24, '≈', 'middle') + _b(60, 58, 90, 30, 'Choisir l’existant', 1) + _b(170, 58, 90, 30, 'Créer quand même')),
+  tresor: () => _s(100, _b(8, 12, 144, 34, 'Dépense : cadran + libellé + montant') .replace(/font-size/, 'font-size') + _b(168, 12, 144, 34, 'Versement : montant') + _t(160, 78, 'Les deux sont déduits de la caisse du centre', 'middle')),
+  dash: () => _s(110, `<path d="M20 90H300M20 90V10"/>` + [[40, 50], [90, 30], [140, 62], [190, 40], [240, 22]].map(([x, h]) => `<rect x="${x}" y="${90 - h}" width="30" height="${h}" fill="var(--g)" stroke="none"/>`).join('') + _t(160, 106, 'Barres : évolution mois par mois', 'middle')),
+  controle: () => _s(100, _b(8, 12, 96, 32, 'Centre A') + _t(112, 32, '✔ conforme') + _b(8, 54, 96, 32, 'Centre B') + _t(112, 74, '⚠ anomalie à examiner')),
+  alerte: () => _s(90, `<rect x="8" y="10" width="304" height="34" rx="6" fill="var(--g2,#0001)"/>` + _t(18, 32, '🔔 Centre · caisse au-dessus du seuil') + _t(160, 72, 'Seuil réglable dans l’onglet Analyse (0 = aucun)', 'middle')),
+  grat: () => _s(90, `<rect x="8" y="8" width="304" height="52" rx="8" fill="var(--g2,#0001)"/>` + _t(20, 30, '🎁 Campagne : dates + produits cochés') + _t(20, 50, '📊 Suivi : quantités, valeur, centres') + _t(160, 80, 'Valeur calculée au prix actuel du catalogue', 'middle'))
+};
+const ILL_DE = { 'Encaisser un patient (onglet Caisse)': 'caisse', 'Patient qui ressemble à un dossier existant': 'doublon', 'Ticket QR perdu': 'qr', 'Secret médical': 'secret', 'Dossier des patients (secret médical)': 'secret', 'Dossiers des patients (secret médical)': 'secret', 'Dossier des patients': 'secret', 'Ticket QR': 'qr', 'Barre d’état et envoi des ventes': 'etat', 'Dépenses / Versements': 'tresor', 'Tableau de bord et Analyse': 'dash', 'Tableau de bord, Analyse, alertes': 'alerte', 'Analyse et seuil de caisse': 'alerte', 'Rapports, tableau de bord, exports': 'dash', 'Contrôle : totaux, doublons, fusion': 'controle', 'Contrôle : dossier central': 'controle', 'Gratuités': 'grat', 'Catalogue, gratuités, annulations': 'grat' };
+const illustration = t => ILL[ILL_DE[t]] ? ILL[ILL_DE[t]]() : '';
+
 function guideHtml(role) {
-  const bloc = (k, ouvert) => { const g = GUIDES[k]; return `<div class="card"><h3>${g.titre}</h3>${g.sections.map((s, i) => `<details${ouvert && i === 0 ? ' open' : ''}><summary>${s[0]}</summary>${s[1]}</details>`).join('')}</div>`; };
+  const bloc = (k, ouvert) => { const g = GUIDES[k]; return `<div class="card"><h3>${g.titre}</h3>${g.sections.map((s, i) => `<details${ouvert && i === 0 ? ' open' : ''}><summary>${s[0]}</summary>${s[1]}${illustration(s[0])}</details>`).join('')}</div>`; };
   const mien = GUIDE_DE[role];
   if (mien !== 'admin') return bloc(mien, true);   // chaque fonction ne voit que son guide
   return bloc('admin', true) + ['commis', 'chef_poste', 'commune', 'zone'].map(k => bloc(k, false)).join('');   // l'administrateur voit tous les guides

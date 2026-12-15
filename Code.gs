@@ -90,7 +90,7 @@ function ensure() {
     add('Utilisateurs', {id: uid(), nom: ADMIN_NOM, prenom: ADMIN_PRENOM, role: 'admin', mdp: ADMIN_PW, statut: 'actif', date: today()});
 }
 
-const T = n => SpreadsheetApp.getActive().getSheetByName(n);
+const T = n => { const ss = SpreadsheetApp.getActive(); return ss.getSheetByName(n) || (SH[n] ? creerFeuille(ss, n) : null); };   // une feuille manquante est recréée au lieu de provoquer une erreur « null »
 const uid = () => Utilities.getUuid().slice(0, 8);
 const today = () => Utilities.formatDate(new Date(), 'Africa/Lagos', 'yyyy-MM-dd');
 const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -558,7 +558,8 @@ const A = {
   },
   factures: (p, u) => {
     need(u, ANNUL.concat('chef_poste'));
-    const centres = Object.fromEntries(scope(u).map(x => [String(x.id), x])), SIG = Object.fromEntries(all('Utilisateurs').map(v => [fullName(v), String(v.signature || '')])), ids = Object.keys(centres), A = allFs('Annulations', ids), S = allFs('Services', ids), P = voitNoms(u) ? all('Patients') : [], jour = String(p.date || today());
+    const centres = Object.fromEntries(scope(u).map(x => [String(x.id), x])), SIG = Object.fromEntries(all('Utilisateurs').map(v => [fullName(v), String(v.signature || '')])), ids = Object.keys(centres), A = allFs('Annulations', ids), S = [], P = voitNoms(u) ? all('Patients') : [], jour = String(p.date || today());
+    ids.forEach(id => servicesRecents(id, jour).forEach(x => S.push(x)));
     const O = [], FA = []; ids.forEach(id => { lignesFs('Operations', id, jour).forEach(o => O.push(o)); lignesFs('Factures', id, jour).forEach(x => FA.push(x)); });   // seule la fin des feuilles est lue
     const h = SH.Operations;
     return FA.filter(x => String(x.fs) in centres && String(x.date) === jour).map(x => {
@@ -614,13 +615,14 @@ const A = {
     const coms = new Set(scope(u).map(x => x.commune));
     return all('Historique').filter(x => coms.has(x.commune)).slice(-50).reverse();
   },
-  avis: (p, u) => {   // annulations récentes qui concernent l'utilisateur
-    const ids = new Set(scope(u).map(x => String(x.id))), F = allFs('Factures', Array.from(ids)), limite = Date.now() - 3 * 864e5;
-    return allFs('Annulations', Array.from(ids)).filter(a => {
-      const f = F.find(x => x.numero === a.numero);
-      if (!f || new Date(String(a.date).slice(0, 10)).getTime() < limite) return false;
-      return u.role === 'commis' ? f.user === fullName(u) : ids.has(String(f.fs));
-    }).map(a => ({numero: a.numero, le: String(a.date), par: a.par, motif: a.motif})).sort((a, b) => a.le.localeCompare(b.le)).slice(-5);
+  avis: (p, u) => {   // annulations des 3 derniers jours qui concernent l'utilisateur (on ne lit que la fin des feuilles)
+    const ids = scope(u).map(x => String(x.id)), depuis = Utilities.formatDate(new Date(Date.now() - 3 * 864e5), 'Africa/Lagos', 'yyyy-MM-dd'), r = [];
+    ids.forEach(id => {
+      const an = lignesFs('Annulations', id, depuis).filter(a => String(a.date).slice(0, 10) >= depuis); if (!an.length) return;
+      const F = allFs('Factures', [id]);
+      an.forEach(a => { const f = F.find(x => x.numero === a.numero); if (f && (u.role !== 'commis' || f.user === fullName(u))) r.push({numero: a.numero, le: String(a.date), par: a.par, motif: a.motif}); });
+    });
+    return r.sort((a, b) => a.le.localeCompare(b.le)).slice(-5);
   },
   patientHist: (p, u) => {   // actes reçus par un patient, tous centres de la zone, sur une période
     need(u, LECTEURS);
@@ -745,9 +747,9 @@ const A = {
   suivi: (p, u) => {   // 12 mois d'une année + point journalier du mois choisi
     need(u, STATS);
     const centres = Object.fromEntries(scope(u).filter(x => !p.fs || p.fs === 'all' || String(x.id) === String(p.fs)).map(x => [String(x.id), x.nom]));
-    const idsC = Object.keys(centres), noms = Object.fromEntries(all('Patients').map(x => [x.code, x.nom])), an = String(p.mois).slice(0, 4), TOT = totauxMap();
+    const idsC = Object.keys(centres), noms = voitNoms(u) ? Object.fromEntries(all('Patients').map(x => [x.code, x.nom])) : {}, an = String(p.mois).slice(0, 4), TOT = totauxMap();
     const mois = Array.from({length: 12}, () => ({rec: 0, dep: 0})), J = {}, E = {}, cour = moisCourant(), O = [];
-    const sv = Object.fromEntries(allFs('Services', idsC).map(x => [x.lot, x.service]));
+    const sv = {}; idsC.forEach(id => servicesRecents(id, p.mois + '-01').forEach(x => { sv[x.lot] = x.service; }));
     idsC.forEach(id => {   // mois clos : totaux déjà calculés ; seuls le mois choisi et les mois pas encore totalisés sont relus
       const tm = TOT[id] || {}, k0 = Object.keys(tm).sort()[0], manque = [];
       for (let k = 1; k <= 12; k++) {
@@ -788,7 +790,7 @@ const A = {
       const f = F[String(o.fs)], d = String(o.date);
       if (!f || o.type !== 'recette' || Number(o.pu) !== 0 || d.slice(0, 7) !== p.mois) return;
       const x = prod.get(f.commune + '|' + norm(o.libelle)); if (!x) return;
-      const g = G.find(g => (g.commune === '*' || g.commune === f.commune) && String(g.debut) <= d && d <= String(g.fin) && JSON.parse(g.produits || '[]').some(i => i.k === cleProd(x)));
+      const g = G.find(g => (g.commune === '*' || g.commune === f.commune) && String(g.debut) <= d && d <= String(g.fin) && jsonOu(g.produits, []).some(i => i.k === cleProd(x)));
       if (!g) return;
       const k = g.id + '|' + f.id, r = grat[k] = grat[k] || {campagne: g.nom, commune: f.commune, centre: f.nom, qte: 0, valeur: 0};
       r.qte += Number(o.qte); r.valeur += Number(o.qte) * Number(x.prix);
@@ -1108,7 +1110,15 @@ function lireDepuis(s, n, depuis) {   // lignes à partir de la première dont l
 function lignesFs(n, id, depuis) {   // Operations ou Factures d'un centre, à partir d'une date (ou tout si depuis est vide)
   const ss = ssFs(id);
   if (ss) { const s = ss.getSheetByName(n); return s ? lireDepuis(s, n, depuis).map(o => { if (o.fs === '' || o.fs === undefined) o.fs = String(id); return o; }) : []; }
-  return lireDepuis(T(n), n, depuis).filter(o => String(o.fs) === String(id));   // centre pas encore réparti : feuille du classeur principal
+  return lireDepuis(T(n), n, depuis).filter(o => String(fsDeLigne(n, o)) === String(id));   // centre pas encore réparti : feuille du classeur principal
+}
+function servicesRecents(id, depuis) {   // lignes « Services » des factures récentes (cette feuille n'a pas de date : on lit sa fin)
+  const k = lignesFs('Factures', id, depuis).length, ss = ssFs(id);
+  if (!ss) return allFs('Services', [String(id)]);
+  const s = ss.getSheetByName('Services'); if (!s) return [];
+  const last = s.getLastRow(); if (last < 2) return [];
+  const n = Math.min(last - 1, k * 2 + 100), h = SH.Services;
+  return s.getRange(last - n + 1, 1, n, h.length).getValues().filter(r => r[0] !== '').map(r => Object.fromEntries(h.map((c, j) => [c, r[j]])));
 }
 function donneesCalc(ids, mois) {   // opérations à relire pour calculer l'état de ces centres jusqu'à « mois » (le passé totalisé n'est pas relu)
   const TOT = totauxMap(), O = [];

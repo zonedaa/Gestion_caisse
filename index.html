@@ -87,12 +87,18 @@ let catP=null;let S=JSON.parse(localStorage.getItem('cfs2')||'null'),pat=null,ca
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),fm=n=>new Intl.NumberFormat('fr-FR').format(Math.round(n||0));
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 const mois0=()=>new Date().toISOString().slice(0,7);
-const NET='Impossible de joindre le serveur. Vérifiez la connexion Internet et le déploiement Apps Script (accès : Tout le monde).',BAD='Réponse invalide du serveur : redéployez Code.gs (Déployer > Gérer les déploiements > Nouvelle version).';
+const NET='Impossible de joindre le serveur. Vérifiez la connexion Internet et le déploiement Apps Script (accès : Tout le monde).',LENTEUR='Le serveur met trop de temps à répondre (il est probablement occupé). Patientez quelques secondes puis réessayez.',BAD='Réponse invalide du serveur : redéployez Code.gs (Déployer > Gérer les déploiements > Nouvelle version).';
+const LIRE=/^(jour|avis|notif|dashboard|suivi|analyse|alertes|historique|myFs|report|reportLot|factures|consultations|gratSuivi|catalogue|patientFind|patientDossier|patientHist)$/;
+const LENT=()=>S&&['admin','car','rfc','mczs','gest_zs','gest_commune','medchef'].includes(S.role);
 async function call(action,d={},o={}){
- let r,t,j;const ac=new AbortController(),mt=setTimeout(()=>ac.abort(),o.delai||20000);   // une connexion qui ne répond pas ne bloque plus l'appli
- try{r=await fetch(API,{method:'POST',body:JSON.stringify({action,token:S&&S.token,...d}),signal:ac.signal});t=await r.text()}catch(e){throw NET}finally{clearTimeout(mt)}
- try{j=JSON.parse(t)}catch(e){throw BAD}
- if(!j.ok){if(/Session expirée/.test(j.error)&&S&&!o.garde)logout();throw j.error}return j.data}
+ const lecture=LIRE.test(action)||o.lecture,delai=o.delai||(action==='login'?25000:LENT()?45000:20000);
+ for(let essai=0;;essai++){
+  let r,t,j,expire=false;const ac=new AbortController(),mt=setTimeout(()=>{expire=true;ac.abort()},delai);
+  try{r=await fetch(API,{method:'POST',body:JSON.stringify({action,token:S&&S.token,...d}),signal:ac.signal});t=await r.text()}
+  catch(e){clearTimeout(mt);if(essai<1&&(lecture||action==='login')){await new Promise(k=>setTimeout(k,1200));continue}throw expire?LENTEUR:NET}
+  clearTimeout(mt);
+  try{j=JSON.parse(t)}catch(e){throw BAD}
+  if(!j.ok){if(/Session expirée/.test(j.error)&&S&&!o.garde)logout();throw j.error}return j.data}}
 const msg=(t,ok)=>{const e=$('msg');if(e){e.className=ok?'ok':'err';e.textContent=t;if(t)scrollTo(0,0)}};
 const CRE={admin:['car','rfc','mczs','gest_commune','medchef','chef_poste','commis'],car:['gest_commune','medchef','chef_poste','commis'],rfc:['gest_commune','medchef','chef_poste','commis'],mczs:['gest_commune','medchef','chef_poste','commis'],gest_zs:['gest_commune','medchef','chef_poste','commis'],gest_commune:['chef_poste','commis'],medchef:['chef_poste','commis']};
 function createUI(){const r=CRE[S.role]||[];if(!r.length)return'';const coms=[...new Set(FSL.map(f=>f.commune))].sort(),zs=ZONE.includes(S.role);
@@ -107,7 +113,7 @@ TABS.car=TABS.rfc=TABS.mczs=TABS.gest_zs;
 Object.values(TABS).forEach(t=>{if(t.includes('dash')&&!t.includes('analyse'))t.splice(t.indexOf('dash')+1,0,'analyse')});
 Object.values(TABS).forEach(t=>{if(!t.includes('guide'))t.splice(t.indexOf('compte'),0,'guide')});
 const LBL={analyse:'Analyse',patients:'Patients',caisse:'Caisse',tresor:'Dépenses / Versements',rapport:'Rapport A12a',dash:'Tableau de bord',cat:'Catalogue des prix',grat:'Gratuités',fs:'Établissements',users:'Utilisateurs',compte:'Mon compte',controle:'Contrôle',guide:'Guide'};
-const ICO={guide:'📖',controle:'🛡️',grat:'🎁',caisse:'💵',tresor:'🏦',rapport:'📄',dash:'📊',cat:'🏷️',fs:'🏥',users:'👥',patients:'🔎',factures:'🧾'};
+const ICO={analyse:'📈',guide:'📖',controle:'🛡️',grat:'🎁',caisse:'💵',tresor:'🏦',rapport:'📄',dash:'📊',cat:'🏷️',fs:'🏥',users:'👥',patients:'🔎',factures:'🧾'};
 LBL.factures='Factures';
 const TEINTES={Vert:'#0b6e4f',Bleu:'#1558a8',Violet:'#5b3a9e',Bordeaux:'#8e1f3f',Marron:'#7a4a12',Ardoise:'#37474f'};   // anciens choix enregistrés
 function hsl(h,s,l){const a=s*Math.min(l,1-l),f=n=>{const k=(n+h/30)%12;return Math.round(255*(l-a*Math.max(-1,Math.min(k-3,9-k,1)))).toString(16).padStart(2,'0')};return'#'+f(0)+f(8)+f(4)}
@@ -121,10 +127,11 @@ function theme(k){const cle='teinte_'+(S?S.nom+'_'+S.prenom:'');try{if(k)localSt
 // fond clair par défaut, quel que soit le réglage du téléphone ; choix mémorisé sur l’appareil
 function fond(f){try{if(f)localStorage.setItem('fond',f);else f=localStorage.getItem('fond')}catch(e){}document.documentElement.dataset.fond=f==='sombre'?'sombre':'clair';theme()}
 fond();
-async function ventes(){if(!S)return;if(S.role==='commis'&&HL.pret()){$('jour').textContent='Ventes du jour : '+fm(HL.ventesJour())+' F';return}try{const v=await call('jour');if(S)$('jour').textContent='Ventes du jour : '+fm(v)+' F'}catch(e){}}
+let _v=0;async function ventes(){if(!S||_v)return;_v=1;try{await ventes_()}finally{_v=0}}
+async function ventes_(){if(!S)return;if(S.role==='commis'&&HL.pret()){$('jour').textContent='Ventes du jour : '+fm(HL.ventesJour())+' F';return}try{const v=await call('jour');if(S)$('jour').textContent='Ventes du jour : '+fm(v)+' F'}catch(e){}}
 function actualiser(){if(!S||document.hidden)return;ventes();
  if($('an'))V.dash2();else if($('fd')&&!document.querySelector('#fl details[open]'))listeFactures();else if($('a12'))rapport()}
-setInterval(actualiser,30000);document.addEventListener('visibilitychange',actualiser);
+setInterval(actualiser,LENT()?60000:30000);document.addEventListener('visibilitychange',actualiser);
 async function init(){
  if(RT&&S){localStorage.removeItem('cfs2');S=null}
  if(S&&S.role==='med_commune')S.role='medchef';
@@ -140,18 +147,21 @@ async function init(){
  go(t[0]);pollNotif();
 }
 function go(t){msg('');document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.id==='t_'+t));V[t]()}
-async function pollNotif(){
+let _n=0;async function pollNotif(){
+ if(!S||S.role==='commis'||_n)return;_n=1;try{await pollNotif_()}finally{_n=0}}
+async function pollNotif_(){
  if(!S||S.role==='commis')return;
  try{const n=(await call('notif')).pending,b=$('ban'),t=$('t_users');
   if(n>attente)bip();attente=n;b.style.display=n?'block':'none';b.innerHTML=`🔔 ${n} compte(s) en attente de validation – <a href="#" onclick="go('users');return false">Examiner</a> <button class="s" onclick="muet()">${localStorage.getItem('muet')?'🔇':'🔊'}</button>`;
   if(t)t.querySelector('span').textContent=LBL.users+(n?` (${n})`:'')}catch(e){}
 }
-setInterval(pollNotif,30000);
+setInterval(pollNotif,60000);
 let attente=0,son=null;document.addEventListener('click',()=>{try{son=son||new AudioContext();son.resume()}catch(e){}});
 function bip(){try{if(!son||localStorage.getItem('muet'))return;const o=son.createOscillator(),v=son.createGain();v.gain.value=.2;o.frequency.value=880;o.connect(v).connect(son.destination);o.start();o.stop(son.currentTime+.5)}catch(e){}}
 function muet(){try{localStorage.getItem('muet')?localStorage.removeItem('muet'):localStorage.setItem('muet','1')}catch(e){}pollNotif()}
-async function avis(){if(!S)return;try{const l=await call('avis');if($('avis'))$('avis').innerHTML=l.map(a=>`<p class="err">⚠ Facture ${esc(a.numero)} annulée le ${esc(a.le)} par ${esc(a.par)} : ${esc(a.motif)}</p>`).join('')}catch(e){}}
-setInterval(avis,30000);
+let _a=0;async function avis(){if(!S||_a)return;_a=1;try{await avis_()}finally{_a=0}}
+async function avis_(){if(!S)return;try{const l=await call('avis');if($('avis'))$('avis').innerHTML=l.map(a=>`<p class="err">⚠ Facture ${esc(a.numero)} annulée le ${esc(a.le)} par ${esc(a.par)} : ${esc(a.motif)}</p>`).join('')}catch(e){}}
+setInterval(avis,LENT()?90000:30000);
 /* ---------- Authentification ---------- */
 const IC={u:'<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>',k:'<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',o:'<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',e:'<svg viewBox="0 0 24 24"><path d="M3 4l18 16"/><path d="M10.6 6.2A10 10 0 0 1 12 6c6.4 0 10 6 10 6a17 17 0 0 1-3.2 3.9M6.5 7.6C3.9 9.3 2 12 2 12s3.6 6 10 6a9.8 9.8 0 0 0 3.4-.6"/></svg>',g:'<svg viewBox="0 0 24 24"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M10 17l5-5-5-5M15 12H3"/></svg>'};
 function vue(v){const n=v===true?'a2':v===false?'a1':v;['a1','a2','a3','a4'].forEach(k=>{const e=$(k);if(e)e.hidden=k!==n});msg('')}
@@ -457,7 +467,10 @@ init();
 
 V.analyse=async function(mois){
  mois=mois||new Date().toISOString().slice(0,7);
- try{const gest=S.role!=='chef_poste',[r,hi,alr]=await Promise.all([call('analyse',{mois}),gest?call('historique'):[],call('alertes')]);
+ try{const gest=S.role!=='chef_poste',R=await Promise.allSettled([call('analyse',{mois}),gest?call('historique'):[],call('alertes')]),ok=x=>x.status==='fulfilled'?x.value:null,
+ r0=ok(R[0]),hi=Array.isArray(ok(R[1]))?ok(R[1]):[],alr0=ok(R[2]);
+ if(!r0){$('app').innerHTML='<div class="card"><h3>Analyse</h3><p class="err">'+esc(R[0].reason&&R[0].reason.message||R[0].reason||'Analyse indisponible')+'</p><button class="s" onclick="V.analyse()">Réessayer</button></div>';return}
+ const r={grat:[],types:[],...r0},alr={alertes:[],...(alr0||{})};if(!alr0)msg('Les alertes n’ont pas pu être chargées : '+(R[2].reason&&R[2].reason.message||R[2].reason||''));
  const f=x=>Number(x).toLocaleString('fr-FR'),tab=(e,l)=>l.length?`<div class="wrap"><table><tr>${e.map(x=>`<th>${x}</th>`).join('')}</tr>${l.map(a=>`<tr>${a.map(x=>`<td>${esc(String(x))}</td>`).join('')}</tr>`).join('')}</table></div>`:'<small>Rien à afficher pour ce mois.</small>';
  const al=hi.filter(x=>String(x.action).includes('prix différent'));
  $('app').innerHTML=`<div class="card"><h3>🔔 Alertes de caisse</h3>${alr.alertes.length?alr.alertes.map(a=>`<p class="err">${esc(a.centre)} (${esc(a.commune)}) : ${esc(a.message)}</p>`).join(''):'<p class="ok">Aucune alerte.</p>'}<small>Alertes : caisse au-dessus du seuil, caisse négative, ventes qui ne correspondent plus aux factures. Un e-mail part aux gestionnaires (adresse à renseigner dans « Mon compte »).</small>${alr.peutRegler?`<div class="row"><input id="seuil" type="number" min="0" placeholder="Seuil de caisse (F), 0 = aucun" value="${alr.seuil||''}"><button class="s" onclick="seuilSet()">Enregistrer le seuil</button></div>`:alr.seuil?`<small>Seuil de caisse : ${f(alr.seuil)} F</small>`:''}</div><div class="card"><input type="month" value="${mois}" onchange="V.analyse(this.value)"></div>

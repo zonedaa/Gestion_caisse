@@ -90,3 +90,20 @@ function facturePDF(f) {
   ops.forEach(o => o(doc));
   return doc;
 }
+
+// Ticket patient (réimpression du QR code : ticket perdu). Même largeur que la facture.
+function cartePDF(p) {
+  const W = Math.min(LARGEUR_TICKET, 100), M = 4, U = W - 2 * M, J = window.jspdf.jsPDF, d = new J({unit: 'mm', format: [W, 90]});
+  const code = String(p.code), centre = String(p.centre || 'ComptaFS').toUpperCase();
+  d.setFillColor(0).roundedRect(M, 5, U, 9, 1.5, 1.5, 'F'); d.setTextColor(255).setFont('courier', 'bold').setFontSize(9);
+  d.text(d.splitTextToSize(centre, U - 3)[0], W / 2, 10.6, {align: 'center'}); d.setTextColor(0);
+  const nm = String(p.nom || '').trim().split(/\s+/).filter(Boolean), nom = nm.length ? [nm[0].toUpperCase()].concat(nm.slice(1).map(x => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase())).join(' ') : '';
+  d.setFontSize(9); d.splitTextToSize(nom, U).slice(0, 2).forEach((l, i) => d.text(l, W / 2, 20 + i * 4, {align: 'center'}));
+  const q = qrcode(0, 'M'); q.addData(code); q.make();
+  const n = q.getModuleCount(), Q = 36, m = Q / n, x0 = (W - Q) / 2, y0 = 29;
+  d.setFillColor(0, 0, 0); for (let l = 0; l < n; l++) for (let c = 0; c < n; c++) if (q.isDark(l, c)) d.rect(x0 + c * m, y0 + l * m, m, m, 'F');
+  let t = 10; d.setFont('courier', 'bold').setFontSize(t); while (d.getTextWidth(code) > U && t > 4) { t -= 0.5; d.setFontSize(t); }
+  d.text(code, W / 2, y0 + Q + 6, {align: 'center'});
+  d.setFont('courier', 'normal').setFontSize(7); d.text('Présentez ce ticket à chaque visite', W / 2, y0 + Q + 11, {align: 'center'});
+  return d;
+}

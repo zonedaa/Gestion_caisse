@@ -23,7 +23,11 @@ const SH = {
   Historique: ['date','par','commune','action','detail'],
   Emails: ['id','email'],
   Soldes: ['fs','mois','banque_med','banque_fonct','banque_amort','caisse'],
-  Gratuites: ['id','commune','nom','debut','fin','produits','par']   // campagnes de gratuité : commune '*' = toute la zone ; produits = JSON [{k,l}]
+  Gratuites: ['id','commune','nom','debut','fin','produits','par'],   // campagnes de gratuité : commune '*' = toute la zone ; produits = JSON [{k,l}]
+  Consultations: ['date','par','role','centre','patient','centre_patient','action'],   // journal : qui a ouvert le dossier d'un patient d'un autre centre
+  Totaux: ['fs','mois','rec','dep','vers','nb','date'],   // une ligne par centre et par mois clos : recettes/dépenses par cadran (JSON), versements par compte (JSON), nombre de ventes
+  Archives: ['fs','annee','ssid','nom','date'],   // classeur d'archive de chaque centre (une feuille par année et par type de données)
+  Reglages: ['cle','valeur']   // seuil de caisse...
 };
 const ZS = ['car', 'rfc', 'mczs', 'gest_zs'];   // niveau zone sanitaire : CAR (chargé de l'administration des ressources), RFC (responsable finance-comptabilité), MCZS (médecin coordonnateur de zone) ; gest_zs = ancien rôle, conservé pour les comptes existants
 const ZONE = ['admin'].concat(ZS);   // voient et gèrent toute la zone
@@ -159,6 +163,7 @@ function donneesPatient(pa) {   // actes et factures d'un patient : classeur du 
   const code = String(pa.code), ids = [String(pa.fs)].concat(String(pa.vus || '').split(',').filter(Boolean)).filter((x, i, a) => a.indexOf(x) === i), r = {O: [], F: []};
   ids.forEach(id => { const ss = ssFs(id); if (!ss) return; [['O', 'Operations'], ['F', 'Factures']].forEach(([k, n]) => { const s = ss.getSheetByName(n); if (s) lireFeuille(s).forEach(o => { if (String(o.patient) === code) r[k].push(o); }); }); });
   [['O', 'Operations'], ['F', 'Factures']].forEach(([k, n]) => lireFeuille(T(n)).forEach(o => { if (String(o.patient) === code && !ssFs(o.fs)) r[k].push(o); }));   // données restées dans le classeur principal
+  ids.forEach(id => archivesFs(id).forEach(a => { const ss = ssArchive(String(a.ssid)); [['O', 'Operations'], ['F', 'Factures']].forEach(([k, n]) => { const s = ss.getSheetByName(n + '_' + a.annee); if (s) lireFeuille(s).forEach(o => { if (String(o.patient) === code) r[k].push(o); }); }); }));   // années archivées
   return r;
 }
 function noterPassage(code, fs) {   // patient servi hors de son centre d'origine : on retient ce centre pour ouvrir son classeur dans le dossier
@@ -217,7 +222,9 @@ function doPost(e) {
     return out({ok: true, data: f(p, u)});
   } catch (err) { return out({ok: false, error: String((err && err.message) || err)}); } finally { if (lock) lock.releaseLock(); }
 }
-const LECTURES = ['analyse', 'typeList', 'jour', 'avis', 'notif', 'suivi', 'factures', 'report', 'dashboard', 'patientFind', 'patientHist', 'patientDossier', 'historique', 'annulations', 'moi'];
+const LECTURES = ['analyse', 'typeList', 'jour', 'avis', 'notif', 'suivi', 'factures', 'report', 'dashboard', 'patientFind', 'patientHist', 'patientDossier', 'historique', 'annulations', 'moi',
+  'consultations', 'patientSosies', 'doublonsListe', 'controle', 'sauvegardeEtat', 'archivesListe', 'alertes', 'gratSuivi', 'reportLot',
+  'sauvegardeLancer', 'totauxCalculer', 'archiver'];   // les trois dernières prennent le verrou elles-mêmes, centre par centre (la caisse n'attend jamais)
 function auth(t) {
   const u = t && all('Utilisateurs').find(x => x.token === t && x.statut === 'actif');
   if (!u) throw 'Session expirée, reconnectez-vous';
@@ -528,8 +535,12 @@ const A = {
   patientNew: (p, u) => {
     need(u, ['commis']);
     if (!String(p.nom || '').trim()) throw 'Nom du patient obligatoire';
-    const deja = String(p.tel || '').trim() && all('Patients').find(x => x.fs == u.fs && norm(x.nom) === norm(p.nom) && String(x.tel).trim() === String(p.tel).trim());
+    const PP = all('Patients'), deja = String(p.tel || '').trim() && PP.find(x => x.fs == u.fs && norm(x.nom) === norm(p.nom) && String(x.tel).trim() === String(p.tel).trim());
     if (deja) return {code: deja.code, nom: deja.nom};   // pas de second code pour le même patient
+    if (!p.force) {   // un patient qui ressemble à un dossier existant (même dans un autre centre) : on avertit avant de créer un second dossier
+      const s = sosies(p.nom, p.tel, PP), C = Object.fromEntries(all('FS').map(f => [String(f.id), f.nom]));
+      if (s.length) return {doublons: s.map(x => ({code: x.code, nom: x.nom, centre: C[String(x.fs)] || '', date: x.date, score: x.score}))};
+    }
     const pr = PropertiesService.getScriptProperties(), n = Math.max(Number(pr.getProperty('pat_' + u.fs)) || 0, all('Patients').filter(x => x.fs == u.fs).reduce((m, x) => Math.max(m, parseInt(String(x.code).split('-').pop()) || 0), 0)) + 1, d = today();
     pr.setProperty('pat_' + u.fs, String(n));
     const code = prefixePatient(u.fs) + '-' + ('00000' + n).slice(-6);   // COMMUNE-CENTRE-NNNNNN (numéro d'ordre propre au centre, sans l'année)
@@ -537,20 +548,20 @@ const A = {
   },
   patientFind: (p, u) => {   // dans son périmètre : par code ou nom ; ailleurs dans la zone : par code complet
     need(u, LECTEURS);
-    const q = String(p.q || '').trim(), code = codeActuel(q.toUpperCase()), ids = new Set(scope(u).map(x => String(x.id)));
-    const noms = voitNoms(u);
-    return all('Patients').filter(x => String(x.code).toUpperCase() === code || (ids.has(String(x.fs)) && (String(x.code).toUpperCase().includes(code) || (noms && norm(x.nom).includes(norm(q)))))).slice(0, 8)
-      .map(x => noms ? x : {code: x.code, fs: x.fs, date: x.date});   // hors caissier : identifiant seulement (ni nom ni téléphone)
+    const q = String(p.q || '').trim(), code = codeActuel(q.toUpperCase()), ids = new Set(scope(u).map(x => String(x.id))), C = Object.fromEntries(all('FS').map(f => [String(f.id), f.nom]));
+    return all('Patients').filter(x => String(x.code).toUpperCase() === code || (ids.has(String(x.fs)) && (String(x.code).toUpperCase().includes(code) || norm(x.nom).includes(norm(q))))).slice(0, 8)
+      .map(x => ({code: x.code, fs: x.fs, nom: x.nom, date: String(x.date), centre: C[String(x.fs)] || ''}));   // nom et prénom seulement : jamais le téléphone ni le dossier médical
   },
   jour: (p, u) => {   // ventes du jour dans le périmètre de l'utilisateur
-    const ids = new Set(scope(u).map(x => String(x.id))), d = today();
-    return allFs('Operations', Array.from(ids)).filter(o => o.type === 'recette' && String(o.date) === d && ids.has(String(o.fs))).reduce((s, o) => s + Number(o.montant), 0);
+    const ids = scope(u).map(x => String(x.id)), d = today();
+    return ids.reduce((t, id) => t + lignesFs('Operations', id, d).filter(o => o.type === 'recette' && String(o.date) === d).reduce((s, o) => s + Number(o.montant), 0), 0);   // on ne lit que la fin de la feuille (le jour même)
   },
   factures: (p, u) => {
     need(u, ANNUL.concat('chef_poste'));
-    const centres = Object.fromEntries(scope(u).map(x => [String(x.id), x])), SIG = Object.fromEntries(all('Utilisateurs').map(v => [fullName(v), String(v.signature || '')])), ids = Object.keys(centres), A = allFs('Annulations', ids), S = allFs('Services', ids), P = all('Patients'), O = allFs('Operations', ids);
+    const centres = Object.fromEntries(scope(u).map(x => [String(x.id), x])), SIG = Object.fromEntries(all('Utilisateurs').map(v => [fullName(v), String(v.signature || '')])), ids = Object.keys(centres), A = allFs('Annulations', ids), S = allFs('Services', ids), P = voitNoms(u) ? all('Patients') : [], jour = String(p.date || today());
+    const O = [], FA = []; ids.forEach(id => { lignesFs('Operations', id, jour).forEach(o => O.push(o)); lignesFs('Factures', id, jour).forEach(x => FA.push(x)); });   // seule la fin des feuilles est lue
     const h = SH.Operations;
-    return allFs('Factures', ids).filter(x => String(x.fs) in centres && String(x.date) === (p.date || today())).map(x => {
+    return FA.filter(x => String(x.fs) in centres && String(x.date) === jour).map(x => {
       const a = A.find(y => y.numero === x.numero), s = S.find(y => y.numero === x.numero) || {}, c = centres[String(x.fs)];
       const L = a ? JSON.parse(a.detail || '[]').map(r => ({libelle: r[h.indexOf('libelle')], qte: r[h.indexOf('qte')], pu: r[h.indexOf('pu')]})) : O.filter(o => o.lot === x.lot);
       return {numero: x.numero, centre: c.nom, commune: c.commune, date: String(x.date).split('-').reverse().join('/') + ' ' + (s.heure || ''), service: s.service || '', caissier: x.user, signature: SIG[x.user] || '', patientCode: x.patient, patientNom: voitNoms(u) ? (P.find(y => y.code === x.patient) || {}).nom || '' : '',
@@ -560,13 +571,14 @@ const A = {
   annuler: (p, u) => {
     need(u, ANNUL);
     const f = allFs('Factures', scope(u).map(x => String(x.id))).find(x => x.numero === p.numero);
-    if (!f) throw 'Facture hors de votre périmètre';
+    if (!f) throw 'Facture introuvable : hors de votre périmètre, ou déjà archivée (année terminée)';
     if (allFs('Annulations', [String(f.fs)]).some(x => x.numero === f.numero)) throw 'Facture déjà annulée';
     const motif = String(p.motif || '').trim(); if (!motif) throw 'Motif obligatoire';
     const s = feuilleFs('Operations', f.fs), v = s.getDataRange().getValues(), h = v[0], col = h.indexOf('lot');
     const rangs = v.map((r, i) => i).filter(i => i && String(v[i][col]) === String(f.lot));
     addFs('Annulations', f.fs, {numero: f.numero, date: Utilities.formatDate(new Date(), 'Africa/Lagos', 'yyyy-MM-dd HH:mm'), par: fullName(u), motif: motif, total: f.total, detail: JSON.stringify(rangs.map(i => v[i]))});   // trace conservée
     rangs.reverse().forEach(i => s.deleteRow(i + 1));   // sort des recettes et des rapports
+    invaliderTotaux(f.fs, String(f.date).slice(0, 7));   // si la vente date d'un mois déjà totalisé, ce mois sera recalculé
     const nb = prevenirAnnulation(f, fullName(u), motif);
     return 'Facture annulée' + (nb < 0 ? ' (le mail n’a pas pu être envoyé)' : nb ? ', mail envoyé à ' + nb + ' destinataire(s)' : ' (aucune adresse mail enregistrée)');
   },
@@ -614,6 +626,8 @@ const A = {
     need(u, LECTEURS);
     const centres = Object.fromEntries(all('FS').map(x => [String(x.id), x.nom]));
     const code = codeActuel(String(p.code || '').trim()), pa = all('Patients').find(x => String(x.code) === code);
+    if (pa && accesPatient(u, pa) !== 'complet') { journaliser(u, pa, 'refusé : historique'); throw MSG_SECRET; }   // commis : jamais ; chef de poste : seulement son centre
+    if (pa) journaliser(u, pa, 'historique');
     return (pa ? donneesPatient(pa).O : []).filter(o => o.type === 'recette' && (!p.du || String(o.date) >= p.du) && (!p.au || String(o.date) <= p.au))
       .map(o => ({date: String(o.date), centre: centres[String(o.fs)] || o.fs, libelle: o.libelle, qte: Number(o.qte), pu: Number(o.pu), montant: Number(o.montant)}))
       .sort((a, b) => b.date.localeCompare(a.date));
@@ -623,6 +637,11 @@ const A = {
     const code = codeActuel(String(p.code || '').trim().toUpperCase()), pa = all('Patients').find(x => String(x.code).toUpperCase() === code);
     if (!pa) throw 'Patient introuvable';
     const centres = Object.fromEntries(all('FS').map(x => [String(x.id), x.nom])), lots = {};
+    if (accesPatient(u, pa) !== 'complet') {   // identité seulement : nom et prénom, ni téléphone ni prestations
+      journaliser(u, pa, 'identité');
+      return {code: pa.code, niveau: 'identite', origine: centres[String(pa.fs)] || '', nom: pa.nom};
+    }
+    journaliser(u, pa, 'dossier');
     const dp = donneesPatient(pa), num = Object.fromEntries(dp.F.map(x => [String(x.lot), x.numero]));
     dp.O.filter(o => o.type === 'recette').forEach(o => {
       const g = lots[o.lot] = lots[o.lot] || {date: String(o.date), centre: centres[String(o.fs)] || String(o.fs), numero: num[String(o.lot)] || '', lignes: [], total: 0};
@@ -630,7 +649,7 @@ const A = {
     });
     const passages = Object.keys(lots).map(k => lots[k]).sort((a, b) => b.date.localeCompare(a.date));
     const r = {code: pa.code, origine: centres[String(pa.fs)] || '', inscrit: String(pa.date), nbPassages: passages.length, nbCentres: new Set(passages.map(g => g.centre)).size, total: passages.reduce((t, g) => t + g.total, 0), passages: passages};
-    if (voitNoms(u)) { r.nom = pa.nom; r.tel = pa.tel; }   // seul le caissier voit l'identité ; les autres ne voient que l'identifiant
+    r.niveau = 'complet'; r.nom = pa.nom; r.tel = pa.tel;   // dossier complet : identité, téléphone et prestations
     return r;
   },
   // ---------- Mode hors ligne du commis ----------
@@ -703,13 +722,13 @@ const A = {
   depense: (p, u) => {
     need(u, ['chef_poste']); const m = +p.montant, c = +p.cadran;
     if (!(m > 0) || !((c >= 14 && c <= 25) || c === 27 || c === 28)) throw 'Dépense invalide';
-    if (m > calc([String(u.fs)], today().slice(0, 7), allFs('Operations', [String(u.fs)]), all('Soldes')).fin.caisse) throw 'Montant supérieur à la caisse disponible';
+    if (m > calcFs([String(u.fs)], moisCourant()).fin.caisse) throw 'Montant supérieur à la caisse disponible';
     addFs('Operations', u.fs, {id: uid(), date: today(), fs: u.fs, type: 'depense', cadran: c, libelle: p.libelle || '', qte: 1, pu: m, montant: m, lot: uid(), user: fullName(u)}); return 'ok';
   },
   versement: (p, u) => {
     need(u, ['chef_poste']); const m = +p.montant;
     if (!(m > 0) || !['med', 'fonct', 'amort'].includes(p.compte)) throw 'Versement invalide';
-    if (m > calc([String(u.fs)], today().slice(0, 7), allFs('Operations', [String(u.fs)]), all('Soldes')).fin.caisse) throw 'Montant supérieur à la caisse disponible';
+    if (m > calcFs([String(u.fs)], moisCourant()).fin.caisse) throw 'Montant supérieur à la caisse disponible';
     addFs('Operations', u.fs, {id: uid(), date: today(), fs: u.fs, type: 'versement', libelle: 'Versement en banque', qte: 1, pu: m, montant: m, compte: p.compte, lot: uid(), user: fullName(u)}); return 'ok';
   },
   soldeInit: (p, u) => {
@@ -721,18 +740,32 @@ const A = {
     need(u, STATS);
     const ids = scope(u).map(x => String(x.id)).filter(i => i === String(p.fs));   // un A12a par formation, jamais de synthèse
     if (!ids.length) throw 'Aucune formation sanitaire dans votre périmètre';
-    return calc(ids, p.mois, allFs('Operations', ids), all('Soldes'));
+    return calcFs(ids, p.mois);   // totaux mensuels pour le passé, lecture seulement du mois en cours
   },
   suivi: (p, u) => {   // 12 mois d'une année + point journalier du mois choisi
     need(u, STATS);
     const centres = Object.fromEntries(scope(u).filter(x => !p.fs || p.fs === 'all' || String(x.id) === String(p.fs)).map(x => [String(x.id), x.nom]));
-    const idsC = Object.keys(centres), noms = Object.fromEntries(all('Patients').map(x => [x.code, x.nom])), an = String(p.mois).slice(0, 4);
-    const mois = Array.from({length: 12}, () => ({rec: 0, dep: 0})), J = {}, E = {};
+    const idsC = Object.keys(centres), noms = Object.fromEntries(all('Patients').map(x => [x.code, x.nom])), an = String(p.mois).slice(0, 4), TOT = totauxMap();
+    const mois = Array.from({length: 12}, () => ({rec: 0, dep: 0})), J = {}, E = {}, cour = moisCourant(), O = [];
     const sv = Object.fromEntries(allFs('Services', idsC).map(x => [x.lot, x.service]));
-    allFs('Operations', idsC).forEach(o => {
-      const d = String(o.date), fs = String(o.fs);
+    idsC.forEach(id => {   // mois clos : totaux déjà calculés ; seuls le mois choisi et les mois pas encore totalisés sont relus
+      const tm = TOT[id] || {}, k0 = Object.keys(tm).sort()[0], manque = [];
+      for (let k = 1; k <= 12; k++) {
+        const m = an + '-' + ('0' + k).slice(-2); if (m > cour) break;
+        if (tm[m]) { mois[k - 1].rec += sommeObj(tm[m].rec); mois[k - 1].dep += sommeObj(tm[m].dep); } else if (!k0 || m >= k0) manque.push(m);
+      }
+      const arch = archivesFs(id).some(a => String(a.annee) === an);
+      if (arch && an === p.mois.slice(0, 4)) {   // année archivée : le détail du mois vient du classeur d'archive
+        lignesArchive(id, 'Operations', an).filter(o => String(o.date).slice(0, 7) === p.mois).forEach(o => O.push(o));
+        lignesArchive(id, 'Services', an).forEach(x => { sv[x.lot] = x.service; });
+      }
+      const premier = manque.concat([p.mois]).sort()[0];
+      lignesFs('Operations', id, premier + '-01').forEach(o => { o.fs = id; O.push(o); });
+    });
+    O.forEach(o => {
+      const d = String(o.date), fs = String(o.fs), tm = (TOT[fs] || {})[d.slice(0, 7)];
       if (!(fs in centres) || d.slice(0, 4) !== an || !['recette', 'depense'].includes(o.type)) return;
-      mois[+d.slice(5, 7) - 1][o.type === 'recette' ? 'rec' : 'dep'] += Number(o.montant);
+      if (!tm) mois[+d.slice(5, 7) - 1][o.type === 'recette' ? 'rec' : 'dep'] += Number(o.montant);   // mois sans totaux : additionné ici
       if (o.type !== 'recette' || d.slice(0, 7) !== p.mois) return;
       const j = J[d + fs] = J[d + fs] || {date: d, centre: centres[fs], recette: 0, lots: {}};
       j.recette += Number(o.montant);
@@ -747,7 +780,9 @@ const A = {
   },
   analyse: (p, u) => {   // gratuités offertes (valeur au prix actuel du catalogue) et comparaison par type de FS
     need(u, STATS);
-    const S = all('Soldes'), G = all('Gratuites'), fs = scope(u), F = Object.fromEntries(fs.map(f => [String(f.id), f])), O = allFs('Operations', fs.map(f => String(f.id)));
+    const S = all('Soldes'), G = all('Gratuites'), fs = scope(u), F = Object.fromEntries(fs.map(f => [String(f.id), f])), ids0 = fs.map(f => String(f.id)), O = [];
+    ids0.forEach(id => lignesFs('Operations', id, p.mois + '-01').forEach(o => O.push(o)));   // gratuités : on ne lit que le mois choisi
+    const DC = donneesCalc(ids0, p.mois);
     const prod = new Map(all('Catalogue').concat(all('Actes')).map(x => [x.commune + '|' + norm(x.libelle), x])), grat = {};
     O.forEach(o => {
       const f = F[String(o.fs)], d = String(o.date);
@@ -759,19 +794,135 @@ const A = {
       r.qte += Number(o.qte); r.valeur += Number(o.qte) * Number(x.prix);
     });
     const types = typesFs().map(t => {
-      const ids = fs.filter(f => typeFs(f.type) === String(t.code)).map(f => String(f.id)), r = ids.length ? calc(ids, p.mois, O, S) : {T13: 0, T30: 0};
+      const ids = fs.filter(f => typeFs(f.type) === String(t.code)).map(f => String(f.id)), r = ids.length ? calc(ids, p.mois, DC.O, S, DC.TOT) : {T13: 0, T30: 0};
       return {type: t.nom, nb: ids.length, rec: r.T13, dep: r.T30, moyenne: ids.length ? Math.round(r.T13 / ids.length) : 0};
     }).filter(t => t.nb);
     return {grat: Object.values(grat), types: types};
   },
   dashboard: (p, u) => {
     need(u, STATS);
-    const S = all('Soldes'), fs = scope(u), ids = fs.map(x => String(x.id)), O = allFs('Operations', ids);
-    const rows = fs.map(f => { const r = calc([String(f.id)], p.mois, O, S); return {fs: f.nom, commune: f.commune, rec: r.T13, dep: r.T30, vers: r.TV, caisse: r.fin.caisse}; });
+    const S = all('Soldes'), fs = scope(u), ids = fs.map(x => String(x.id)), DC = donneesCalc(ids, p.mois), O = DC.O;
+    const rows = fs.map(f => { const r = calc([String(f.id)], p.mois, O, S, DC.TOT); return {fs: f.nom, commune: f.commune, rec: r.T13, dep: r.T30, vers: r.TV, caisse: r.fin.caisse}; });
     const trend = []; let [y, m] = p.mois.split('-').map(Number);
-    for (let i = 0; i < 6; i++) { const k = y + '-' + ('0' + m).slice(-2), r = calc(ids, k, O, S); trend.unshift({mois: k, rec: r.T13, dep: r.T30}); if (--m < 1) { m = 12; y--; } }
+    for (let i = 0; i < 6; i++) { const k = y + '-' + ('0' + m).slice(-2), r = calc(ids, k, O, S, DC.TOT); trend.unshift({mois: k, rec: r.T13, dep: r.T30}); if (--m < 1) { m = 12; y--; } }
     return {rows: rows, trend: trend};
+  },
+  /* ----- v47 : journal des consultations, doublons, fusion, contrôle, sauvegardes, alertes, gratuités, exports ----- */
+  consultations: (p, u) => {   // journal : qui a ouvert le dossier d'un patient d'un autre centre, et quand (administrateur)
+    need(u, ['admin']);
+    const mois = /^\d{4}-\d{2}$/.test(String(p.mois || '')) ? p.mois : '', q = norm(p.q || '');
+    return all('Consultations').filter(x => (!mois || String(x.date).slice(0, 7) === mois) && (!q || norm([x.par, x.patient, x.centre, x.centre_patient].join(' ')).includes(q))).slice(-500).reverse();
+  },
+  patientSosies: (p, u) => {   // avertissement avant d'enregistrer un nouveau patient : ressemble-t-il à un patient déjà inscrit (même dans un autre centre) ?
+    need(u, ['commis']);
+    const C = Object.fromEntries(all('FS').map(f => [String(f.id), f.nom]));
+    return sosies(p.nom, p.tel, all('Patients')).map(x => ({code: x.code, nom: x.nom, centre: C[String(x.fs)] || '', date: x.date, score: x.score}));   // nom et prénom seulement : ni téléphone ni dossier
+  },
+  doublonsListe: (p, u) => {   // paires de dossiers qui se ressemblent (zone sanitaire, administrateur)
+    need(u, ZONE);
+    const P = all('Patients'), C = Object.fromEntries(all('FS').map(f => [String(f.id), f.nom])), B = {}, vu = new Set(), r = [];
+    P.forEach(x => { const t = chiffres(x.tel).slice(-8), n = cleNom(x.nom); if (t.length >= 8) (B['t' + t] = B['t' + t] || []).push(x); if (n) (B['n' + n] = B['n' + n] || []).push(x); });
+    const fiche = x => ({code: x.code, nom: x.nom, tel: x.tel, centre: C[String(x.fs)] || '', date: String(x.date)});
+    Object.keys(B).forEach(k => {
+      const l = B[k]; if (l.length < 2 || l.length > 30) return;
+      for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) {
+        const cle = [l[i].code, l[j].code].sort().join('|'); if (vu.has(cle)) continue; vu.add(cle);
+        const s = ressemble(l[i], l[j]); if (s) r.push({score: s, a: fiche(l[i]), b: fiche(l[j])});
+      }
+    });
+    return r.sort((a, b) => b.score - a.score).slice(0, 100);
+  },
+  patientFusion: (p, u) => {   // deux dossiers pour une même personne : on garde le plus ancien et on lui rattache tout l'historique de l'autre
+    need(u, ZONE);
+    const ca = codeActuel(String(p.a || '').trim().toUpperCase()), cb = codeActuel(String(p.b || '').trim().toUpperCase());
+    if (!ca || !cb || ca === cb) throw 'Indiquez deux identifiants différents';
+    const P = all('Patients'), pa = P.find(x => String(x.code).toUpperCase() === ca), pb = P.find(x => String(x.code).toUpperCase() === cb);
+    if (!pa || !pb) throw 'Patient introuvable : vérifiez les deux identifiants';
+    const pair = (String(pa.date) < String(pb.date) || (String(pa.date) === String(pb.date) && P.indexOf(pa) < P.indexOf(pb))) ? [pa, pb] : [pb, pa], garde = pair[0], absorbe = pair[1];   // le plus ancien ; à date égale, celui inscrit en premier dans la feuille
+    const centres = [String(absorbe.fs)].concat(String(absorbe.vus || '').split(',').filter(Boolean)).filter((x, i, a) => a.indexOf(x) === i);
+    let lignes = 0;
+    centres.forEach(id => {
+      ['Operations', 'Factures'].forEach(n => {
+        lignes += renommerPatient(feuilleFs(n, id), n, String(absorbe.code), String(garde.code));
+        archivesFs(id).forEach(a => { lignes += renommerPatient(ssArchive(String(a.ssid)).getSheetByName(n + '_' + a.annee), n, String(absorbe.code), String(garde.code)); });
+      });
+    });
+    const vus = new Set(String(garde.vus || '').split(',').filter(Boolean).concat(String(absorbe.vus || '').split(',').filter(Boolean), [String(absorbe.fs)])); vus.delete(String(garde.fs));
+    upd('Patients', 'code', garde.code, {vus: Array.from(vus).join(','), tel: String(garde.tel || '').trim() ? garde.tel : absorbe.tel});
+    add('AnciensCodes', {ancien: absorbe.code, nouveau: garde.code, date: today()});   // les anciens tickets de l'autre dossier ouvrent désormais le dossier conservé
+    upd('AnciensCodes', 'nouveau', absorbe.code, {nouveau: garde.code}, true);
+    del('Patients', 'code', absorbe.code);
+    const f = all('FS').find(x => String(x.id) === String(garde.fs)) || {};
+    tracer(u, f.commune || '', 'Fusion de dossiers patients', absorbe.code + ' (' + absorbe.nom + ') rattaché à ' + garde.code + ' (' + garde.nom + ') : ' + lignes + ' ligne(s) transférée(s)');
+    return 'Dossiers fusionnés : ' + garde.code + ' est conservé (le plus ancien), ' + lignes + ' ligne(s) d’historique rattachée(s). L’ancien ticket ' + absorbe.code + ' ouvre ce dossier.';
+  },
+  controle: (p, u) => {   // contrôle du dossier central : opérations / factures d'un centre (administrateur)
+    need(u, ['admin']);
+    const f = all('FS').find(x => String(x.id) === String(p.fs)); if (!f) throw 'Formation sanitaire introuvable';
+    return controlerCentre(f);
+  },
+  sauvegardeEtat: (p, u) => {
+    need(u, ['admin']);
+    const pr = PropertiesService.getScriptProperties(); let dossier = '';
+    try { dossier = pr.getProperty('dossier_bk') ? DriveApp.getFolderById(pr.getProperty('dossier_bk')).getUrl() : ''; } catch (e) {}
+    return {derniere: pr.getProperty('bk_derniere') || '', encours: pr.getProperty('bk_jour') === today() ? jsonOu(pr.getProperty('bk_fait'), []).length : 0, total: 1 + all('Classeurs').length, auto: sauvegardeActive(), dossier: dossier, maintenance: pr.getProperty('maint_jour') || ''};
+  },
+  sauvegardeLancer: (p, u) => {
+    need(u, ['admin']);
+    const r = sauvegarder(240000);
+    return r.reste ? r.copies + ' copie(s) faite(s) ; il en reste ' + r.reste + ' : relancez pour continuer.' : 'Sauvegarde terminée (' + r.total + ' classeur(s) copié(s) dans Drive, dossier « ComptaFS – sauvegardes »).';
+  },
+  totauxCalculer: (p, u) => {
+    need(u, ZONE);
+    const r = consoliderTout(200000);
+    return r.mois + ' mois totalisé(s)' + (r.restant ? ' ; ' + r.restant + ' formation(s) restent à traiter : relancez' : ' ; tout est à jour');
+  },
+  archivesListe: (p, u) => {
+    need(u, ['admin']);
+    const C = Object.fromEntries(all('FS').map(f => [String(f.id), f.nom]));
+    return all('Archives').map(a => ({centre: C[String(a.fs)] || a.fs, annee: String(a.annee), date: String(a.date), url: 'https://docs.google.com/spreadsheets/d/' + a.ssid})).sort((a, b) => b.annee.localeCompare(a.annee) || a.centre.localeCompare(b.centre));
+  },
+  archiver: (p, u) => { need(u, ['admin']); return archiverAnnee(p.annee, 240000); },
+  alertes: (p, u) => {
+    need(u, STATS);
+    return {alertes: calculerAlertes(scope(u)), seuil: Number(reglage('seuil_caisse')) || 0, peutRegler: ZONE.includes(u.role)};
+  },
+  seuilSet: (p, u) => {
+    need(u, ZONE);
+    const v = String(p.seuil === undefined ? '' : p.seuil).replace(/\s/g, '');
+    if (v !== '' && !(Number(v) >= 0)) throw 'Seuil invalide';
+    reglageSet('seuil_caisse', v === '' ? '0' : String(Number(v)));
+    return Number(v) > 0 ? 'Seuil enregistré : alerte au-delà de ' + fmtF(Number(v)) + ' F en caisse' : 'Alerte de seuil désactivée';
+  },
+  gratSuivi: (p, u) => {   // suivi d'une campagne : produits offerts, par centre et par produit
+    need(u, GEST.concat('admin'));
+    const g = all('Gratuites').find(x => x.id === String(p.id));
+    if (!g || (!ZONE.includes(u.role) && String(g.commune) !== '*' && String(g.commune) !== String(u.commune))) throw 'Campagne introuvable ou hors de votre commune';
+    const cles = new Set(jsonOu(g.produits, []).map(x => x.k)), fs = scope(u).filter(f => String(g.commune) === '*' || f.commune === g.commune);
+    const prod = new Map(all('Catalogue').concat(all('Actes')).map(x => [x.commune + '|' + norm(x.libelle), x])), debut = String(g.debut), fin = String(g.fin), C = {}, PR = {}, tot = {qte: 0, valeur: 0, passages: new Set()};
+    fs.forEach(f => {
+      lignesFs('Operations', String(f.id), debut).forEach(o => {
+        const d = String(o.date); if (o.type !== 'recette' || Number(o.pu) !== 0 || d < debut || d > fin) return;
+        const x = prod.get(f.commune + '|' + norm(o.libelle)); if (!x || !cles.has(cleProd(x))) return;
+        const q = Number(o.qte), v = q * Number(x.prix), c = C[f.id] = C[f.id] || {centre: f.nom, commune: f.commune, qte: 0, valeur: 0, lots: new Set()};
+        c.qte += q; c.valeur += v; c.lots.add(o.lot); tot.qte += q; tot.valeur += v; tot.passages.add(f.id + '|' + o.lot);
+        const r = PR[x.libelle] = PR[x.libelle] || {libelle: x.libelle, qte: 0, valeur: 0, centres: new Set()}; r.qte += q; r.valeur += v; r.centres.add(f.nom);
+      });
+    });
+    return {id: g.id, nom: g.nom, debut: debut, fin: fin, commune: g.commune, en_cours: debut <= today() && today() <= fin,
+      total: {qte: tot.qte, valeur: tot.valeur, passages: tot.passages.size, centres: Object.keys(C).length, concernes: fs.length},
+      centres: Object.values(C).map(c => ({centre: c.centre, commune: c.commune, qte: c.qte, valeur: c.valeur, passages: c.lots.size})).sort((a, b) => b.qte - a.qte),
+      produits: Object.values(PR).map(r => ({libelle: r.libelle, qte: r.qte, valeur: r.valeur, centres: r.centres.size})).sort((a, b) => b.qte - a.qte),
+      sans: fs.filter(f => !C[f.id]).map(f => f.nom + ' (' + f.commune + ')')};
+  },
+  reportLot: (p, u) => {   // un A12a par formation (jamais de synthèse) pour exporter plusieurs centres en une fois
+    need(u, STATS);
+    const sel = new Set((Array.isArray(p.ids) ? p.ids : []).map(String)), fs = scope(u).filter(f => sel.has(String(f.id)));
+    if (!fs.length) throw 'Aucune formation sanitaire dans votre périmètre';
+    const S = all('Soldes'), d = donneesCalc(fs.map(f => String(f.id)), p.mois);
+    return fs.map(f => ({fs: String(f.id), nom: f.nom, commune: f.commune, r: calc([String(f.id)], p.mois, d.O, S, d.TOT)}));
   }
+
 };
 
 // ---------- Synchronisation hors ligne : fonctions de support ----------
@@ -820,20 +971,28 @@ function syncVente(o, u, cat, ecarts, G, exclu) {
   addFs('Services', u.fs, {numero: numero, lot: lot, heure: /^\d{2}:\d{2}$/.test(String(o.heure)) ? o.heure : '00:00', service: o.service});
   addFs('Factures', u.fs, {numero: numero, lot: lot, fs: u.fs, date: d, patient: o.patient || '', total: tot, user: fullName(u)});   // écrite en dernier : elle valide l'envoi
   noterPassage(o.patient, u.fs);
+  invaliderTotaux(u.fs, d.slice(0, 7));   // vente hors ligne datée d'un mois déjà totalisé : ce mois sera recalculé
   return {numero: numero, total: tot};
 }
 
 function tracer(u, commune, action, detail) {
   add('Historique', {date: Utilities.formatDate(new Date(), 'Africa/Lagos', 'yyyy-MM-dd HH:mm'), par: fullName(u) + ' (' + u.role + ')', commune: commune, action: action, detail: String(detail).slice(0, 45000)});
 }
-function calc(ids, mois, O, S) {
+function calc(ids, mois, O, S, TOT) {   // TOT : totaux mensuels déjà calculés (facultatif) ; O ne contient alors que les mois non totalisés
   const d = {med: 0, fonct: 0, amort: 0, caisse: 0}, rec = {}, dep = {}, vers = {med: 0, fonct: 0, amort: 0};
   ids.forEach(id => {
     const s = S.find(x => String(x.fs) === id), st = s ? String(s.mois) : '0000-00';
     if (st > mois) return;
     if (s) { d.med += +s.banque_med; d.fonct += +s.banque_fonct; d.amort += +s.banque_amort; d.caisse += +s.caisse; }
+    const tm = (TOT && TOT[id]) || {};
+    Object.keys(tm).forEach(m => {   // mois déjà totalisés : on ne relit pas leurs opérations
+      if (m < st || m > mois) return;
+      const t = tm[m], v = t.vers || {};
+      if (m < mois) { d.caisse += sommeObj(t.rec) - sommeObj(t.dep) - sommeObj(v); ['med', 'fonct', 'amort'].forEach(c => { d[c] += +v[c] || 0; }); }
+      else { Object.keys(t.rec || {}).forEach(c => { rec[c] = (rec[c] || 0) + +t.rec[c]; }); Object.keys(t.dep || {}).forEach(c => { dep[c] = (dep[c] || 0) + +t.dep[c]; }); ['med', 'fonct', 'amort'].forEach(c => { vers[c] += +v[c] || 0; }); }
+    });
     O.filter(o => String(o.fs) === id).forEach(o => {
-      const m = String(o.date).slice(0, 7), a = +o.montant; if (m < st || m > mois) return;
+      const m = String(o.date).slice(0, 7), a = +o.montant; if (m < st || m > mois || tm[m]) return;
       if (m < mois) {
         if (o.type === 'recette') d.caisse += a; else d.caisse -= a;
         if (o.type === 'versement') d[o.compte] += a;
@@ -846,6 +1005,344 @@ function calc(ids, mois, O, S) {
   const T13 = sum(rec, 1, 12), T26 = sum(dep, 15, 25), T29 = sum(dep, 27, 28), T30 = (dep[14] || 0) + T26 + T29, TV = vers.med + vers.fonct + vers.amort;
   const fin = {med: d.med + vers.med, fonct: d.fonct + vers.fonct, amort: d.amort + vers.amort, caisse: d.caisse + T13 - T30 - TV};
   return {debut: d, rec: rec, dep: dep, vers: vers, T13: T13, T26: T26, T29: T29, T30: T30, TV: TV, fin: fin};
+}
+
+/* =====================================================================================================
+   v47 – Confidentialité des dossiers, journal des consultations, totaux mensuels, archivage,
+   sauvegardes, contrôle central, doublons / fusion, alertes, suivi des gratuités
+   ===================================================================================================== */
+
+/* ---------- Secret médical : qui voit quoi dans le dossier d'un patient ---------- */
+// 'complet'  : dossier médical (passages, actes, produits, montants)
+// 'identite' : nom et prénom seulement
+//  - commis : jamais le dossier médical (identité seulement, quel que soit le centre du patient)
+//  - chef de poste : dossier complet pour un patient de SON centre ; identité seulement pour un patient d'un autre centre
+//  - commune, zone sanitaire, administrateur : dossier complet, quel que soit le centre
+function accesPatient(u, pa) {
+  if (u.role === 'commis') return 'identite';
+  if (u.role === 'chef_poste') return String(pa.fs) === String(u.fs) ? 'complet' : 'identite';
+  return 'complet';
+}
+const MSG_SECRET = 'Secret médical : le détail des prestations n’est pas accessible pour ce patient avec votre fonction.';
+const nomFs = id => (all('FS').find(f => String(f.id) === String(id)) || {}).nom || '';
+function journaliser(u, pa, action) {   // qui a ouvert le dossier d'un patient d'un autre centre, et quand (écriture brève, uniquement hors de son propre centre)
+  try {
+    if (u.fs && String(pa.fs) === String(u.fs)) return;
+    const cache = CacheService.getScriptCache(), k = 'cs_' + u.id + '_' + pa.code + '_' + action;
+    if (cache.get(k)) return;   // la même consultation n'est notée qu'une fois toutes les 10 minutes
+    cache.put(k, '1', 600);
+    const lock = LockService.getScriptLock(); lock.waitLock(5000);
+    try {
+      add('Consultations', {date: Utilities.formatDate(new Date(), 'Africa/Lagos', 'yyyy-MM-dd HH:mm'), par: fullName(u), role: ROLE_LIB[u.role] || u.role,
+        centre: u.fs ? nomFs(u.fs) : (u.commune || 'Zone sanitaire'), patient: pa.code, centre_patient: nomFs(pa.fs), action: action});
+    } finally { lock.releaseLock(); }
+  } catch (e) { console.error(e); }   // le journal ne doit jamais bloquer une consultation
+}
+
+/* ---------- Doublons de patients ---------- */
+const chiffres = s => String(s || '').replace(/\D/g, '');
+const cleNom = s => norm(s).split(/[^a-z0-9]+/).filter(Boolean).sort().join(' ');   // « Jean AGBO » = « agbo jean »
+function dist(a, b) {
+  if (a === b) return 0;
+  let prev = Array.from({length: b.length + 1}, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+function ressemble(a, b) {   // 2 : même téléphone et nom proche ; 1 : même nom et téléphone non renseigné d'un côté ; 0 : rien d'alarmant
+  const na = cleNom(a.nom), nb = cleNom(b.nom); if (!na || !nb) return 0;
+  const ta = chiffres(a.tel).slice(-8), tb = chiffres(b.tel).slice(-8), sa = na.split(' '), sb = nb.split(' '), pg = sa.length <= sb.length ? [sa, sb] : [sb, sa];
+  const proche = na === nb || dist(na, nb) <= Math.max(1, Math.floor(Math.min(na.length, nb.length) / 8)) || (pg[0].length >= 2 && pg[0].every(t => pg[1].includes(t)));
+  if (ta.length >= 8 && ta === tb && proche) return 2;
+  if (na === nb && (ta.length < 8 || tb.length < 8)) return 1;
+  return 0;
+}
+function sosies(nom, tel, P, exclu) {   // patients déjà enregistrés (tous centres) qui ressemblent au patient saisi
+  const t8 = chiffres(tel).slice(-8), n = cleNom(nom), r = [];
+  P.forEach(x => {
+    if (exclu && String(x.code) === String(exclu)) return;
+    if (!((t8.length >= 8 && chiffres(x.tel).slice(-8) === t8) || cleNom(x.nom) === n)) return;   // pré-filtre rapide
+    const s = ressemble({nom: nom, tel: tel}, x); if (s) r.push({code: x.code, nom: x.nom, fs: x.fs, date: String(x.date), score: s});
+  });
+  return r.sort((a, b) => b.score - a.score).slice(0, 5);
+}
+
+/* ---------- Réglages (seuil de caisse...) ---------- */
+const reglage = cle => { const x = all('Reglages').find(r => String(r.cle) === cle); return x ? String(x.valeur) : ''; };
+function reglageSet(cle, val) { if (!upd('Reglages', 'cle', cle, {valeur: val})) add('Reglages', {cle: cle, valeur: val}); }
+const fmtF = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+
+/* ---------- Totaux mensuels par centre, lecture partielle des feuilles ---------- */
+// Une ligne par centre et par mois CLOS dans la feuille « Totaux » (recettes, dépenses par cadran, versements par compte).
+// Les états de zone lisent ces totaux pour le passé et ne relisent que le mois en cours : ils ne ralentissent plus avec les années.
+const moisCourant = () => today().slice(0, 7);
+const moisSuiv = m => { let y = +m.slice(0, 4), k = +m.slice(5, 7) + 1; if (k > 12) { k = 1; y++; } return y + '-' + ('0' + k).slice(-2); };
+const moisPrec = m => { let y = +m.slice(0, 4), k = +m.slice(5, 7) - 1; if (k < 1) { k = 12; y--; } return y + '-' + ('0' + k).slice(-2); };
+const jsonOu = (s, d) => { try { return JSON.parse(s || ''); } catch (e) { return d; } };
+const sommeObj = o => Object.keys(o || {}).reduce((t, k) => t + (+o[k] || 0), 0);
+function totauxMap() {
+  const r = {};
+  all('Totaux').forEach(x => { (r[String(x.fs)] = r[String(x.fs)] || {})[String(x.mois)] = {rec: jsonOu(x.rec, {}), dep: jsonOu(x.dep, {}), vers: jsonOu(x.vers, {}), nb: Number(x.nb) || 0}; });
+  return r;
+}
+function besoinLive(tm, mois) {   // premier mois (≤ mois) dont les opérations doivent être lues : '' = tout lire ; null = rien à lire (tout est totalisé)
+  const ks = Object.keys(tm || {}).sort();
+  if (!ks.length) return '';
+  if (mois < ks[0]) return mois;
+  for (let k = ks[0]; k <= mois; k = moisSuiv(k)) if (!tm[k]) return k;
+  return null;
+}
+function lireDepuis(s, n, depuis) {   // lignes à partir de la première dont la date ≥ depuis (les lignes sont ajoutées dans l'ordre : le récent est à la fin, donc on ne relit pas le passé)
+  const h = SH[n], last = s.getLastRow();
+  if (last < 2) return [];
+  let i = 0;
+  if (depuis) {
+    i = s.getRange(2, h.indexOf('date') + 1, last - 1, 1).getValues().findIndex(r => String(r[0]) >= depuis);
+    if (i < 0) return [];
+  }
+  return s.getRange(2 + i, 1, last - 1 - i, h.length).getValues().filter(r => r[0] !== '').map(r => Object.fromEntries(h.map((k, j) => [k, r[j]])));
+}
+function lignesFs(n, id, depuis) {   // Operations ou Factures d'un centre, à partir d'une date (ou tout si depuis est vide)
+  const ss = ssFs(id);
+  if (ss) { const s = ss.getSheetByName(n); return s ? lireDepuis(s, n, depuis).map(o => { if (o.fs === '' || o.fs === undefined) o.fs = String(id); return o; }) : []; }
+  return lireDepuis(T(n), n, depuis).filter(o => String(o.fs) === String(id));   // centre pas encore réparti : feuille du classeur principal
+}
+function donneesCalc(ids, mois) {   // opérations à relire pour calculer l'état de ces centres jusqu'à « mois » (le passé totalisé n'est pas relu)
+  const TOT = totauxMap(), O = [];
+  ids.forEach(id => { const b = besoinLive(TOT[String(id)], mois); if (b !== null) lignesFs('Operations', id, b ? b + '-01' : '').forEach(o => O.push(o)); });
+  return {O: O, TOT: TOT};
+}
+function calcFs(ids, mois) { const S = all('Soldes'), d = donneesCalc(ids, mois); return calc(ids, mois, d.O, S, d.TOT); }
+function consoliderFs(id, jusque) {   // écrit les totaux des mois clos qui n'en ont pas encore ; retourne le nombre de mois écrits
+  id = String(id); jusque = jusque || moisPrec(moisCourant());
+  const tm = totauxMap()[id] || {}, b = besoinLive(tm, jusque);
+  if (b === null) return 0;
+  const par = {};
+  lignesFs('Operations', id, b ? b + '-01' : '').forEach(o => {
+    const m = String(o.date).slice(0, 7), a = +o.montant; if (!m || m > jusque || tm[m]) return;
+    const g = par[m] = par[m] || {rec: {}, dep: {}, vers: {med: 0, fonct: 0, amort: 0}, lots: new Set()};
+    if (o.type === 'recette') { g.rec[o.cadran] = (g.rec[o.cadran] || 0) + a; g.lots.add(o.lot); }
+    else if (o.type === 'depense') g.dep[o.cadran] = (g.dep[o.cadran] || 0) + a;
+    else if (o.type === 'versement' && g.vers[o.compte] !== undefined) g.vers[o.compte] += a;
+  });
+  const ms = Object.keys(par).sort(); if (!ms.length) return 0;
+  const rows = [];
+  for (let m = (b && b < ms[0] ? b : ms[0]); m <= jusque; m = moisSuiv(m)) {   // tous les mois, même sans opération : la série reste continue
+    if (tm[m]) continue;
+    const g = par[m] || {rec: {}, dep: {}, vers: {med: 0, fonct: 0, amort: 0}, lots: new Set()};
+    rows.push([id, m, JSON.stringify(g.rec), JSON.stringify(g.dep), JSON.stringify(g.vers), String(g.lots.size), today()]);
+  }
+  if (!rows.length) return 0;
+  const s = T('Totaux'), r0 = s.getLastRow() + 1;
+  if (r0 + rows.length > s.getMaxRows()) s.insertRowsAfter(s.getMaxRows(), rows.length + 500);
+  s.getRange(r0, 1, rows.length, SH.Totaux.length).setNumberFormat('@').setValues(rows);
+  return rows.length;
+}
+function invaliderTotaux(fs, m) {   // une vente tardive ou une annulation touche un mois déjà totalisé : ce mois sera recalculé
+  if (!m || m >= moisCourant()) return;
+  const s = T('Totaux'), v = s.getDataRange().getValues(), h = v[0], cf = h.indexOf('fs'), cm = h.indexOf('mois'), lignes = [];
+  v.forEach((r, i) => { if (i && String(r[cf]) === String(fs)) lignes.push([String(r[cm]), i]); });
+  if (!lignes.length) return;
+  const min = lignes.map(x => x[0]).sort()[0];
+  lignes.filter(x => m < min || x[0] === m).map(x => x[1]).sort((a, b) => b - a).forEach(i => s.deleteRow(i + 1));   // avant le premier mois totalisé : tout est recalculé
+}
+function consoliderTout(budgetMs) {
+  const debut = Date.now(); let mois = 0, restant = 0;
+  all('FS').forEach(f => {
+    if (Date.now() - debut > budgetMs) { restant++; return; }
+    const lock = LockService.getScriptLock(); lock.waitLock(20000);   // verrou pris centre par centre : la caisse n'attend jamais longtemps
+    try { mois += consoliderFs(String(f.id)); } finally { lock.releaseLock(); }
+  });
+  return {mois: mois, restant: restant};
+}
+
+/* ---------- Archivage annuel ---------- */
+const archivesFs = id => all('Archives').filter(a => String(a.fs) === String(id));
+const ssArchive = ssid => CACHE.ss[ssid] || (CACHE.ss[ssid] = SpreadsheetApp.openById(ssid));
+function lignesArchive(id, n, annee) {   // feuille d'archive d'un centre pour une année (tableau vide si absente)
+  const a = archivesFs(id).find(x => String(x.annee) === String(annee)); if (!a) return [];
+  const s = ssArchive(String(a.ssid)).getSheetByName(n + '_' + annee); return s ? lireFeuille(s) : [];
+}
+function dossierClasseurs() {
+  const props = PropertiesService.getScriptProperties(); let dos = null;
+  try { dos = props.getProperty('dossier') ? DriveApp.getFolderById(props.getProperty('dossier')) : null; } catch (e) { dos = null; }
+  if (!dos) { dos = DriveApp.createFolder('ComptaFS – classeurs des formations sanitaires'); props.setProperty('dossier', dos.getId()); }
+  return dos;
+}
+function archiverCentre(f, annee) {   // retourne true si des lignes ont été archivées
+  const id = String(f.id), ss = ssFs(id), ys = String(annee);
+  if (!ss) return false;
+  consoliderFs(id, ys + '-12');
+  const brut = n => { const s = ss.getSheetByName(n), l = s ? s.getLastRow() : 0; return {s: s, v: l > 1 ? s.getRange(2, 1, l - 1, SH[n].length).getValues() : []}; };
+  const D = {}; SHARD.forEach(n => D[n] = brut(n));
+  const iF = SH.Factures, num = new Set(D.Factures.v.filter(r => r[0] !== '' && String(r[iF.indexOf('date')]).slice(0, 4) === ys).map(r => String(r[0])));
+  const marque = {
+    Operations: r => String(r[SH.Operations.indexOf('date')]).slice(0, 4) === ys,
+    Factures: r => num.has(String(r[0])), Services: r => num.has(String(r[0])), Annulations: r => num.has(String(r[0]))
+  };
+  const garde = {}; let total = 0;
+  SHARD.forEach(n => { garde[n] = D[n].v.map(r => r[0] !== '' && marque[n](r)); total += garde[n].filter(Boolean).length; });
+  if (!total) return false;
+  let reg = archivesFs(id).find(a => String(a.annee) === ys);
+  if (!reg) {   // 1) copie dans le classeur d'archive du centre et vérification AVANT toute suppression
+    if (besoinLive(totauxMap()[id], ys + '-12') !== null) throw 'Totaux mensuels incomplets pour ' + f.nom + ' : exécutez d’abord « Actualiser les totaux »';
+    const autre = archivesFs(id)[0]; let arc;
+    if (autre) arc = ssArchive(String(autre.ssid));
+    else {
+      arc = SpreadsheetApp.create('ComptaFS – Archive – ' + f.commune + ' – ' + f.nom + ' (' + f.id + ')');
+      try { DriveApp.getFileById(arc.getId()).moveTo(dossierClasseurs()); } catch (e) { console.error(e); }
+    }
+    SHARD.forEach(n => {
+      const rows = D[n].v.filter((r, i) => garde[n][i]).map(r => r.map(String)), nom = n + '_' + ys;
+      let s = arc.getSheetByName(nom); if (s) s.clear(); else s = arc.insertSheet(nom);
+      s.getRange(1, 1, 1, SH[n].length).setValues([SH[n]]).setFontWeight('bold'); s.setFrozenRows(1);
+      if (rows.length) {
+        if (rows.length + 1 > s.getMaxRows()) s.insertRowsAfter(s.getMaxRows(), rows.length + 1 - s.getMaxRows());
+        for (let i = 0; i < rows.length; i += 20000) { const part = rows.slice(i, i + 20000); s.getRange(2 + i, 1, part.length, SH[n].length).setNumberFormat('@').setValues(part); }
+      }
+      if (s.getLastRow() - 1 !== rows.length && rows.length) throw 'Copie d’archive incomplète (' + f.nom + ' / ' + n + ') : relancez l’archivage';
+    });
+    arc.getSheets().filter(s => !/_\d{4}$/.test(s.getName())).forEach(s => { try { arc.deleteSheet(s); } catch (e) {} });
+    add('Archives', {fs: id, annee: ys, ssid: arc.getId(), nom: arc.getName(), date: today()});
+  }
+  // 2) suppression dans le classeur courant, par blocs de lignes contiguës (de bas en haut) : un arrêt en cours de route est repris au lancement suivant
+  SHARD.forEach(n => {
+    const s = D[n].s; if (!s) return;
+    const flags = garde[n]; let i = flags.length - 1;
+    while (i >= 0) {
+      if (!flags[i]) { i--; continue; }
+      let j = i; while (j > 0 && flags[j - 1]) j--;
+      s.deleteRows(2 + j, i - j + 1); i = j - 1;
+    }
+  });
+  return true;
+}
+function archiverAnnee(annee, budgetMs) {
+  annee = String(annee || '');
+  if (!/^\d{4}$/.test(annee) || +annee >= +today().slice(0, 4)) throw 'Choisissez une année terminée';
+  if (today() < (+annee + 1) + '-04-15') throw 'L’archivage de ' + annee + ' est possible à partir du 15 avril ' + (+annee + 1) + ' (une vente faite hors ligne peut arriver jusqu’à 100 jours après sa date).';
+  const debut = Date.now(); let faits = 0, restant = 0, sans = 0;
+  all('FS').forEach(f => {
+    if (!classeurs()[String(f.id)]) { sans++; return; }
+    if (Date.now() - debut > (budgetMs || 240000)) { restant++; return; }
+    const lock = LockService.getScriptLock(); lock.waitLock(25000);
+    try { if (archiverCentre(f, annee)) faits++; } finally { lock.releaseLock(); }
+  });
+  const msg = faits + ' formation(s) archivée(s) pour ' + annee + (sans ? ' · ' + sans + ' sans classeur (exécutez repartirClasseurs)' : '') + (restant ? ' · ' + restant + ' restent à traiter : relancez' : '');
+  return msg;
+}
+
+/* ---------- Sauvegarde automatique (copies Drive) ---------- */
+function dossierSauvegardes() {
+  const props = PropertiesService.getScriptProperties(); let dos = null;
+  try { dos = props.getProperty('dossier_bk') ? DriveApp.getFolderById(props.getProperty('dossier_bk')) : null; } catch (e) { dos = null; }
+  if (!dos) { dos = DriveApp.createFolder('ComptaFS – sauvegardes'); props.setProperty('dossier_bk', dos.getId()); }
+  return dos;
+}
+function purgerSauvegardes(dos) {   // on garde 14 jours de copies quotidiennes et les copies du dimanche pendant 12 semaines
+  const limite = Date.now() - 14 * 864e5, longue = Date.now() - 84 * 864e5, it = dos.getFiles();
+  while (it.hasNext()) {
+    const f = it.next(), m = /^Sauvegarde (\d{4}-\d{2}-\d{2}) /.exec(f.getName()); if (!m) continue;
+    const t = new Date(m[1] + 'T12:00:00Z'), dim = t.getUTCDay() === 0;
+    if (t.getTime() < limite && !(dim && t.getTime() >= longue)) f.setTrashed(true);
+  }
+}
+function sauvegarder(budgetMs) {   // copie le classeur principal et le classeur de chaque formation ; reprend là où elle s'est arrêtée
+  const props = PropertiesService.getScriptProperties(), jour = today(), debut = Date.now();
+  const fait = props.getProperty('bk_jour') === jour ? jsonOu(props.getProperty('bk_fait'), []) : [];
+  const dos = dossierSauvegardes(), liste = [{id: SpreadsheetApp.getActive().getId(), nom: 'Classeur principal'}].concat(all('Classeurs').map(c => ({id: String(c.ssid), nom: String(c.nom)})));
+  let nb = 0, reste = 0;
+  liste.forEach(x => {
+    if (fait.indexOf(x.id) >= 0) return;
+    if (Date.now() - debut > budgetMs) { reste++; return; }
+    try { DriveApp.getFileById(x.id).makeCopy('Sauvegarde ' + jour + ' – ' + x.nom, dos); fait.push(x.id); nb++; } catch (e) { console.error(e); reste++; }
+  });
+  props.setProperty('bk_jour', jour); props.setProperty('bk_fait', JSON.stringify(fait));
+  if (!reste) { props.setProperty('bk_derniere', jour); try { purgerSauvegardes(dos); } catch (e) { console.error(e); } }
+  return {copies: nb, reste: reste, total: liste.length};
+}
+function sauvegardeActive() { try { return ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'maintenanceQuotidienne'); } catch (e) { return null; } }
+function activerSauvegardeAuto() {   // à exécuter UNE FOIS depuis l'éditeur : un passage par heure ; il ne fait quelque chose qu'une fois par jour (la nuit) et reprend si la copie n'a pas pu se terminer
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'maintenanceQuotidienne').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('maintenanceQuotidienne').timeBased().everyHours(1).create();
+  console.log('Maintenance automatique activée : sauvegarde, totaux mensuels, alertes.');
+}
+function desactiverSauvegardeAuto() { ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'maintenanceQuotidienne').forEach(t => ScriptApp.deleteTrigger(t)); }
+function maintenanceQuotidienne() {   // déclenchée toutes les heures ; travaille entre 1 h et 5 h (heure du Bénin) puis dès qu'une sauvegarde reste inachevée
+  const props = PropertiesService.getScriptProperties(), jour = today(), h = +Utilities.formatDate(new Date(), 'Africa/Lagos', 'H'), debut = Date.now();
+  if (props.getProperty('bk_derniere') === jour && props.getProperty('maint_jour') === jour) return;
+  if (props.getProperty('maint_jour') !== jour && h >= 1) {
+    if (props.getProperty('schema') !== Object.keys(SH).join()) { const lock = LockService.getScriptLock(); lock.waitLock(25000); try { ensure(); props.setProperty('schema', Object.keys(SH).join()); } finally { lock.releaseLock(); } }
+    try { consoliderTout(100000); } catch (e) { console.error(e); }
+    try { envoyerAlertes(); } catch (e) { console.error(e); }
+    props.setProperty('maint_jour', jour);
+  }
+  if (props.getProperty('bk_derniere') !== jour && h >= 1) sauvegarder(Math.max(30000, 280000 - (Date.now() - debut)));
+}
+
+/* ---------- Alertes de caisse ---------- */
+function calculerAlertes(fsList) {   // caisse au-dessus du seuil, caisse négative, ventes ≠ factures du mois en cours
+  const seuil = Number(reglage('seuil_caisse')) || 0, mois = moisCourant(), S = all('Soldes'), ids = fsList.map(f => String(f.id)), d = donneesCalc(ids, mois), r = [];
+  fsList.forEach(f => {
+    const id = String(f.id), caisse = calc([id], mois, d.O, S, d.TOT).fin.caisse, base = {fs: id, centre: f.nom, commune: f.commune};
+    if (caisse < 0) r.push(Object.assign({type: 'caisse_negative', message: 'La caisse est négative (' + fmtF(caisse) + ' F) : une dépense, un versement ou une annulation n’est pas expliqué par les ventes.'}, base));
+    if (seuil > 0 && caisse > seuil) r.push(Object.assign({type: 'seuil', message: 'La caisse (' + fmtF(caisse) + ' F) dépasse le seuil de ' + fmtF(seuil) + ' F : versement en banque à prévoir.'}, base));
+    const ann = new Set(allFs('Annulations', [id]).map(a => String(a.numero)));
+    const ventes = d.O.filter(o => String(o.fs) === id && o.type === 'recette' && String(o.date).slice(0, 7) === mois).reduce((t, o) => t + Number(o.montant), 0);
+    const factures = lignesFs('Factures', id, mois + '-01').filter(x => String(x.date).slice(0, 7) === mois && !ann.has(String(x.numero))).reduce((t, x) => t + Number(x.total), 0);
+    if (Math.abs(ventes - factures) > 0.5) r.push(Object.assign({type: 'ecart', message: 'Écart ce mois-ci : ventes enregistrées ' + fmtF(ventes) + ' F, factures ' + fmtF(factures) + ' F (écart ' + fmtF(ventes - factures) + ' F). Un envoi hors ligne est peut-être interrompu, ou des lignes ont été modifiées à la main.'}, base));
+  });
+  return r;
+}
+function envoyerAlertes() {   // e-mail aux gestionnaires de la commune et de la zone : une fois par nouvelle alerte, puis rappel chaque semaine tant qu'elle dure
+  const props = PropertiesService.getScriptProperties(), vu = jsonOu(props.getProperty('alertes_env'), {}), jour = today(), nv = {}, nouvelles = [];
+  const alertes = calculerAlertes(all('FS'));
+  alertes.forEach(a => {
+    const k = a.fs + '|' + a.type, avant = vu[k]; nv[k] = avant || jour;
+    if (!avant || (new Date(jour) - new Date(avant)) >= 7 * 864e5) { nv[k] = jour; nouvelles.push(a); }
+  });
+  props.setProperty('alertes_env', JSON.stringify(nv));
+  if (!nouvelles.length) return 0;
+  const E = Object.fromEntries(all('Emails').map(x => [String(x.id), x.email])); let envoyes = 0;
+  all('Utilisateurs').filter(v => v.statut === 'actif' && E[String(v.id)] && (ZS.includes(v.role) || COMM.includes(v.role))).forEach(v => {
+    const mes = nouvelles.filter(a => ZS.includes(v.role) || a.commune === v.commune); if (!mes.length) return;
+    try { MailApp.sendEmail({to: E[String(v.id)], subject: 'ComptaFS – ' + mes.length + ' alerte(s) de caisse', body: mes.map(a => a.centre + ' (' + a.commune + ')\n' + a.message).join('\n\n')}); envoyes++; } catch (e) { console.error(e); }
+  });
+  return envoyes;
+}
+
+/* ---------- Contrôle du dossier central (administrateur) ---------- */
+function controlerCentre(f) {   // compare, pour un centre, les lignes d'opérations et les factures
+  const id = String(f.id), ss = ssFs(id), r = {fs: id, nom: f.nom, commune: f.commune, classeur: !!ss, url: ss ? ss.getUrl() : ''};
+  const O = lignesFs('Operations', id, ''), Fa = lignesFs('Factures', id, ''), An = allFs('Annulations', [id]), Se = allFs('Services', [id]);
+  const ann = new Set(An.map(a => String(a.numero))), rec = O.filter(o => o.type === 'recette'), lots = {};
+  rec.forEach(o => { lots[o.lot] = (lots[o.lot] || 0) + Number(o.montant); });
+  const facs = Fa.filter(x => !ann.has(String(x.numero))), parLot = {}, vus = new Set(), dbl = [];
+  facs.forEach(x => { parLot[x.lot] = Number(x.total); });
+  Fa.forEach(x => { if (vus.has(String(x.numero))) dbl.push(String(x.numero)); vus.add(String(x.numero)); });
+  const sv = new Set(Se.map(x => String(x.numero))), ex = l => l.slice(0, 3).join(', ') + (l.length > 3 ? '…' : '');
+  const sansFacture = Object.keys(lots).filter(l => !(l in parLot)), sansLignes = facs.filter(x => !(x.lot in lots)).map(x => x.numero),
+    ecarts = facs.filter(x => x.lot in lots && Math.abs(lots[x.lot] - Number(x.total)) > 0.5).map(x => x.numero), sansService = facs.filter(x => !sv.has(String(x.numero))).map(x => x.numero), anomalies = [];
+  if (!ss) anomalies.push('Pas de classeur propre : les données sont encore dans le classeur principal (exécuter repartirClasseurs).');
+  if (sansFacture.length) anomalies.push(sansFacture.length + ' vente(s) enregistrée(s) sans facture (envoi interrompu ?)');
+  if (sansLignes.length) anomalies.push(sansLignes.length + ' facture(s) sans ligne de vente : ' + ex(sansLignes));
+  if (ecarts.length) anomalies.push(ecarts.length + ' facture(s) dont le total diffère des lignes : ' + ex(ecarts));
+  if (dbl.length) anomalies.push(dbl.length + ' numéro(s) de facture en double : ' + ex(dbl));
+  if (sansService.length) anomalies.push(sansService.length + ' facture(s) sans ligne « Services » : ' + ex(sansService));
+  return Object.assign(r, {lignes: O.length, lignesRecette: rec.length, ventes: Object.keys(lots).length, factures: Fa.length, annulees: An.length, services: Se.length,
+    montantLignes: Math.round(rec.reduce((t, o) => t + Number(o.montant), 0)), montantFactures: Math.round(facs.reduce((t, x) => t + Number(x.total), 0)), anomalies: anomalies});
+}
+
+function renommerPatient(s, n, avant, apres) {   // remplace un code patient dans la colonne « patient » d'une feuille (fusion de dossiers)
+  if (!s) return 0;
+  const c = SH[n].indexOf('patient') + 1, last = s.getLastRow(); if (last < 2) return 0;
+  const r = s.getRange(2, c, last - 1, 1), v = r.getValues(); let k = 0;
+  const w = v.map(x => { if (String(x[0]) === avant) { k++; return [apres]; } return x; });
+  if (k) r.setNumberFormat('@').setValues(w);
+  return k;
 }
 
 

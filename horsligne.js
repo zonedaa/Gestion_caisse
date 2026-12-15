@@ -175,6 +175,15 @@ const HL = (() => {
     const code = q.toUpperCase(), nq = nz(q);
     return tousPatients().filter(p => String(p.code).toUpperCase() === code || String(p.code).includes(q) || p.n.includes(nq)).slice(0, 8).map(p => ({ code: p.code, nom: p.nom }));
   }
+  function sosies(nom, tel) {   // patients du centre (sur l'appareil) qui ressemblent : même téléphone et nom proche, ou même nom sans téléphone
+    if (!E) return [];
+    const cle = x => nz(x).split(/[^a-z0-9]+/).filter(Boolean).sort().join(' '), t8 = x => String(x || '').replace(/\D/g, '').slice(-8), n = cle(nom), t = t8(tel);
+    return tousPatients().filter(p => {
+      const pn = cle(p.nom), pt = t8(p.tel);
+      if (t.length >= 8 && pt === t) return pn === n || pn.includes(n) || n.includes(pn);
+      return pn === n && (t.length < 8 || pt.length < 8);
+    }).slice(0, 5).map(p => ({ code: p.code, nom: p.nom, centre: '', date: p.date || '', score: 2 }));
+  }
   async function nouveauPatient(nom, tel) {
     nom = String(nom).trim(); tel = String(tel || '').trim();
     const deja = tel && tousPatients().find(p => p.n === nz(nom) && String(p.tel).trim() === tel);
@@ -285,5 +294,5 @@ const HL = (() => {
     } catch (e) { return null; }
   }
 
-  return { sha256, ouvrir, fermer, pret, demarrer, forcer, details, catalogue, etablissements, surChangement, actualiserSiVieux, chercher, nouveauPatient, annulerPatient, vendre, ventesJour, ventesPatient, enAttente, majEtat, retenir, compteConnu, connexionLocale };
+  return { sha256, ouvrir, fermer, pret, demarrer, forcer, details, catalogue, etablissements, surChangement, actualiserSiVieux, chercher, sosies, nouveauPatient, annulerPatient, vendre, ventesJour, ventesPatient, enAttente, majEtat, retenir, compteConnu, connexionLocale };
 })();
